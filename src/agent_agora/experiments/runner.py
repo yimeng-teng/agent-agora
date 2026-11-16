@@ -7,7 +7,7 @@ from typing import Any, Callable
 
 from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
-from ..llm import DeterministicLanguageModel
+from ..llm import make_discussion_model
 from ..measurement import EmbeddedScorePlaceholder, classify_outcome
 from ..memory import InMemoryMemoryService
 from ..personas import PopulationFactory, make_profile_generator
@@ -25,6 +25,7 @@ class ExperimentRunner:
         replies_per_round: int,
         reflection_threshold: int,
         profile_generation: dict[str, Any] | None = None,
+        discussion_generation: dict[str, Any] | None = None,
     ):
         if not issues:
             raise ValueError("at least one issue is required")
@@ -39,6 +40,7 @@ class ExperimentRunner:
         self.replies_per_round = replies_per_round
         self.reflection_threshold = reflection_threshold
         self.profile_generation = dict(profile_generation or {})
+        self.discussion_generation = dict(discussion_generation or {})
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ExperimentRunner":
@@ -51,10 +53,11 @@ class ExperimentRunner:
             replies_per_round=int(config.get("replies_per_round", 3)),
             reflection_threshold=int(config.get("reflection_threshold", 5)),
             profile_generation=dict(config.get("profile_generation", {})),
+            discussion_generation=dict(config.get("discussion_generation", {})),
         )
 
     def to_config(self) -> dict[str, Any]:
-        return {
+        config = {
             "name": self.name,
             "seed": self.seed,
             "population": self.population,
@@ -64,6 +67,9 @@ class ExperimentRunner:
             "reflection_threshold": self.reflection_threshold,
             "profile_generation": self.profile_generation,
         }
+        if self.discussion_generation:
+            config["discussion_generation"] = self.discussion_generation
+        return config
 
     def run(
         self,
@@ -75,7 +81,9 @@ class ExperimentRunner:
         if pause_after_rounds is not None and pause_after_rounds < 1:
             raise ValueError("pause_after_rounds must be positive")
 
-        model = DeterministicLanguageModel()
+        model = make_discussion_model(
+            self.discussion_generation, experiment_seed=self.seed
+        )
         scorer = EmbeddedScorePlaceholder()
         if checkpoint is None:
             rng = random.Random(self.seed)
@@ -184,8 +192,13 @@ class ExperimentRunner:
                 "topics": [asdict(topic) for topic in self.topics],
                 "rounds_per_issue": self.rounds_per_issue,
                 "replies_per_round": self.replies_per_round,
-                "model": "deterministic_fake",
+                "model": getattr(model, "model_name", "deterministic_fake"),
                 "scorer": "embedded_score_placeholder",
+                "discussion_generation": {
+                    key: value
+                    for key, value in self.discussion_generation.items()
+                    if key != "api_key"
+                },
                 "profile_generation": {
                     **{
                         key: value

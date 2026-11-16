@@ -1,0 +1,32 @@
+{
+  "name": "openrouter_pilot",
+  "seed": 42,
+  "population": {
+    "liberal_moderate": 2,
+    "liberal_extreme": 2,
+    "conservative_moderate": 2,
+    "conservative_extreme": 2
+  },
+  "profile_generation": {
+    "backend": "template",
+    "correlation_strength": 0.5
+  },
+  "discussion_generation": {
+    "backend": "openrouter",
+    "temperature": 0.2,
+    "seed": 42,
+    "limits": {
+      "post_target_tokens": 140,
+      "post_max_tokens": 180,
+      "reply_target_tokens": 90,
+      "reply_max_tokens": 120,
+      "reflection_target_tokens": 140,
+      "reflection_max_tokens": 180
+    }
+  },
+  "issues": ["immigration"],
+  "rounds_per_issue": 2,
+  "replies_per_round": 3,
+  "reflection_threshold": 4,
+  "output_root": "outputs"
+}

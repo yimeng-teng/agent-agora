@@ -8,3 +8,8 @@ results/
 .venv/
 outputs/
 *.egg-info/
+
+# local credentials and endpoint settings
+.env
+.env.*
+!.env.example

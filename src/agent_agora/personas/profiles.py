@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Protocol
 
 from ..domain import PoliticalGroup
+from ..environment import setting_or_env
 
 
 ETHNICITIES = (
@@ -237,9 +238,12 @@ class OpenAICompatibleCompletion:
         api_key_env: str = "OPENAI_API_KEY",
         temperature: float = 0.8,
         timeout_seconds: float = 60.0,
+        extra_headers: Mapping[str, str] | None = None,
     ):
         if not model:
             raise ValueError("profile_generation.model is required for the LLM backend")
+        if not base_url:
+            raise ValueError("profile_generation base URL is required for the LLM backend")
         if not 0.0 <= temperature <= 2.0:
             raise ValueError("profile_generation.temperature must be between 0 and 2")
         self.model = model
@@ -247,6 +251,7 @@ class OpenAICompatibleCompletion:
         self.api_key_env = api_key_env
         self.temperature = temperature
         self.timeout_seconds = timeout_seconds
+        self.extra_headers = dict(extra_headers or {})
 
     def __call__(self, system: str, user: str, seed: int) -> str:
         api_key = os.environ.get(self.api_key_env)
@@ -266,13 +271,15 @@ class OpenAICompatibleCompletion:
                 "response_format": {"type": "json_object"},
             }
         ).encode("utf-8")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            **self.extra_headers,
+        }
         request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=payload,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=headers,
             method="POST",
         )
         try:
@@ -289,13 +296,50 @@ def make_profile_generator(config: Mapping[str, Any] | None) -> ProfileGenerator
     backend = str(settings.get("backend", "template"))
     if backend == "template":
         return TemplateProfileGenerator()
-    if backend == "openai_compatible":
+    if backend in {"openai_compatible", "openrouter"}:
+        is_openrouter = backend == "openrouter"
+        model = setting_or_env(
+            settings,
+            "model",
+            env_name_setting="model_env",
+            default_env_name="OPENROUTER_MODEL" if is_openrouter else "",
+        )
+        base_url = setting_or_env(
+            settings,
+            "base_url",
+            env_name_setting="base_url_env",
+            default_env_name="OPENROUTER_BASE_URL" if is_openrouter else "",
+            default="" if is_openrouter else "https://api.openai.com/v1",
+        )
+        site_url = setting_or_env(
+            settings,
+            "site_url",
+            env_name_setting="site_url_env",
+            default_env_name="OPENROUTER_SITE_URL" if is_openrouter else "",
+        )
+        app_name = setting_or_env(
+            settings,
+            "app_name",
+            env_name_setting="app_name_env",
+            default_env_name="OPENROUTER_APP_NAME" if is_openrouter else "",
+        )
+        extra_headers = {}
+        if site_url:
+            extra_headers["HTTP-Referer"] = site_url
+        if app_name:
+            extra_headers["X-Title"] = app_name
         completion = OpenAICompatibleCompletion(
-            model=str(settings.get("model", "")),
-            base_url=str(settings.get("base_url", "https://api.openai.com/v1")),
-            api_key_env=str(settings.get("api_key_env", "OPENAI_API_KEY")),
+            model=model,
+            base_url=base_url,
+            api_key_env=str(
+                settings.get(
+                    "api_key_env",
+                    "OPENROUTER_API_KEY" if is_openrouter else "OPENAI_API_KEY",
+                )
+            ),
             temperature=float(settings.get("temperature", 0.8)),
             timeout_seconds=float(settings.get("timeout_seconds", 60.0)),
+            extra_headers=extra_headers,
         )
         return PromptedProfileGenerator(completion)
     raise ValueError(f"unsupported profile_generation backend: {backend}")

@@ -1,22 +1,32 @@
 import json
+import os
 import random
 import re
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
+from agent_agora.environment import load_env_file
 from agent_agora.measurement import classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
 from agent_agora.llm import (
     DEFAULT_GENERATION_LIMITS,
     GenerationLimits,
+    OpenAICompatibleChatCompletion,
+    PromptedDiscussionModel,
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
+    make_discussion_model,
 )
-from agent_agora.personas import PopulationFactory, PromptedProfileGenerator
+from agent_agora.personas import (
+    PopulationFactory,
+    PromptedProfileGenerator,
+    make_profile_generator,
+)
 from agent_agora.web import ArchiveStore
 
 
@@ -121,9 +131,11 @@ class DiscussionPromptTests(unittest.TestCase):
 
     def test_system_prompt_states_all_hard_output_limits(self):
         prompt = build_discussion_system_prompt()
-        self.assertIn("new post must be at most 180 tokens", prompt)
-        self.assertIn("reply must be at most 120 tokens", prompt)
-        self.assertIn("private reflection must be at most 180 tokens", prompt)
+        self.assertIn("at most 140 tokens for a new post", prompt)
+        self.assertIn("never exceed 180 tokens", prompt)
+        self.assertIn("at most 90 tokens for a reply", prompt)
+        self.assertIn("never exceed 120 tokens", prompt)
+        self.assertIn("at most 140 tokens for a private reflection", prompt)
         self.assertIn("do not trail off", prompt.lower())
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
 
@@ -133,17 +145,221 @@ class DiscussionPromptTests(unittest.TestCase):
             self.agent, self.topic, "I think legal immigration should decrease.", []
         )
         self.assertIn(
-            f"no more than {DEFAULT_GENERATION_LIMITS.post_max_tokens} tokens",
+            f"never exceed {DEFAULT_GENERATION_LIMITS.post_max_tokens} tokens",
             post_prompt,
         )
         self.assertIn(
-            f"no more than {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens",
+            f"never exceed {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens",
             reply_prompt,
         )
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):
             GenerationLimits(reply_max_tokens=0)
+
+    def test_soft_target_must_not_exceed_hard_limit(self):
+        with self.assertRaisesRegex(
+            ValueError, "reply_target_tokens must not exceed reply_max_tokens"
+        ):
+            GenerationLimits(reply_target_tokens=121)
+
+
+class PromptedDiscussionModelTests(unittest.TestCase):
+    def setUp(self):
+        self.agent = PopulationFactory(random.Random(3)).create(
+            {"liberal_moderate": 2}, ["immigration"]
+        )[0]
+        self.topic = get_topic("immigration")
+        self.calls = []
+
+        def complete(system, user, *, max_tokens, seed):
+            self.calls.append(
+                {
+                    "system": system,
+                    "user": user,
+                    "max_tokens": max_tokens,
+                    "seed": seed,
+                }
+            )
+            return "A complete model-generated contribution."
+
+        self.model = PromptedDiscussionModel(complete, seed=77)
+
+    def test_post_uses_prompt_builder_and_post_budget(self):
+        text = self.model.write_post(self.agent, self.topic, [])
+        self.assertEqual(text, "A complete model-generated contribution.")
+        call = self.calls[0]
+        self.assertIn("at most 140 tokens for a new post", call["system"])
+        self.assertIn("never exceed 180 tokens", call["user"])
+        self.assertIn(self.topic.discussion_prompt, call["user"])
+        self.assertEqual(call["max_tokens"], 180)
+        self.assertIsInstance(call["seed"], int)
+
+    def test_reply_uses_parent_comment_and_reply_budget(self):
+        parent = "Legal immigration should respond to local service capacity."
+        self.model.write_reply(self.agent, self.topic, parent, [])
+        call = self.calls[0]
+        self.assertIn(parent, call["user"])
+        self.assertIn("Aim for no more than 90 tokens", call["user"])
+        self.assertIn("never exceed 120 tokens", call["user"])
+        self.assertEqual(call["max_tokens"], 120)
+
+    def test_factory_builds_prompted_openai_compatible_model(self):
+        model = make_discussion_model(
+            {
+                "backend": "openai_compatible",
+                "model": "test-model",
+                "limits": {"reply_target_tokens": 80},
+            },
+            experiment_seed=12,
+        )
+        self.assertIsInstance(model, PromptedDiscussionModel)
+        self.assertEqual(model.limits.reply_target_tokens, 80)
+
+    def test_openrouter_factory_reads_endpoint_model_and_headers_from_environment(self):
+        environment = {
+            "OPENROUTER_MODEL": "anthropic/claude-test",
+            "OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
+            "OPENROUTER_SITE_URL": "https://example.test",
+            "OPENROUTER_APP_NAME": "Agent Agora Test",
+        }
+        with patch.dict(os.environ, environment):
+            model = make_discussion_model(
+                {"backend": "openrouter"}, experiment_seed=12
+            )
+        self.assertIsInstance(model, PromptedDiscussionModel)
+        self.assertEqual(model.complete.model, "anthropic/claude-test")
+        self.assertEqual(
+            model.complete.base_url, "https://openrouter.example/api/v1"
+        )
+        self.assertEqual(model.complete.api_key_env, "OPENROUTER_API_KEY")
+        self.assertEqual(
+            model.complete.max_tokens_field, "max_completion_tokens"
+        )
+        self.assertEqual(
+            model.complete.extra_headers,
+            {
+                "HTTP-Referer": "https://example.test",
+                "X-Title": "Agent Agora Test",
+            },
+        )
+
+    def test_empty_model_output_is_rejected(self):
+        model = PromptedDiscussionModel(
+            lambda system, user, *, max_tokens, seed: "   "
+        )
+        with self.assertRaisesRegex(RuntimeError, "empty post"):
+            model.write_post(self.agent, self.topic, [])
+
+
+class OpenAICompatibleDiscussionTests(unittest.TestCase):
+    class Response:
+        def __init__(self, payload):
+            self.payload = json.dumps(payload).encode("utf-8")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            return False
+
+        def read(self):
+            return self.payload
+
+    def test_request_contains_prompts_seed_and_hard_limit(self):
+        captured = {}
+
+        def urlopen(request, timeout):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            captured["timeout"] = timeout
+            return self.Response(
+                {
+                    "choices": [
+                        {
+                            "message": {"content": "Finished thought."},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                }
+            )
+
+        completion = OpenAICompatibleChatCompletion(
+            model="test-model",
+            api_key_env="TEST_DISCUSSION_KEY",
+            timeout_seconds=7,
+            extra_headers={"HTTP-Referer": "https://example.test"},
+        )
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.llm.discussion.urllib.request.urlopen", urlopen
+        ):
+            text = completion(
+                "system prompt", "user prompt", max_tokens=120, seed=99
+            )
+
+        self.assertEqual(text, "Finished thought.")
+        self.assertEqual(captured["body"]["max_tokens"], 120)
+        self.assertEqual(captured["body"]["seed"], 99)
+        self.assertEqual(captured["body"]["messages"][0]["content"], "system prompt")
+        self.assertEqual(captured["timeout"], 7)
+
+    def test_length_finish_reason_is_rejected(self):
+        completion = OpenAICompatibleChatCompletion(
+            model="test-model", api_key_env="TEST_DISCUSSION_KEY"
+        )
+        response = self.Response(
+            {
+                "choices": [
+                    {
+                        "message": {"content": "This ends in the middle of"},
+                        "finish_reason": "length",
+                    }
+                ]
+            }
+        )
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.llm.discussion.urllib.request.urlopen",
+            return_value=response,
+        ):
+            with self.assertRaisesRegex(RuntimeError, "refusing to archive"):
+                completion("system", "user", max_tokens=120, seed=1)
+
+
+class EnvironmentTests(unittest.TestCase):
+    def test_env_file_loads_values_without_overriding_exported_variables(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env_path = Path(directory) / ".env"
+            env_path.write_text(
+                "OPENROUTER_API_KEY=file-key\n"
+                "OPENROUTER_BASE_URL=https://openrouter.ai/api/v1\n"
+                'OPENROUTER_APP_NAME="Agent Agora" # comment\n',
+                encoding="utf-8",
+            )
+            with patch.dict(
+                os.environ, {"OPENROUTER_API_KEY": "exported-key"}, clear=True
+            ):
+                self.assertTrue(load_env_file(env_path))
+                self.assertEqual(os.environ["OPENROUTER_API_KEY"], "exported-key")
+                self.assertEqual(
+                    os.environ["OPENROUTER_BASE_URL"],
+                    "https://openrouter.ai/api/v1",
+                )
+                self.assertEqual(os.environ["OPENROUTER_APP_NAME"], "Agent Agora")
+
+    def test_openrouter_profile_backend_uses_the_same_environment(self):
+        with patch.dict(
+            os.environ,
+            {
+                "OPENROUTER_MODEL": "openai/test-model",
+                "OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
+            },
+        ):
+            generator = make_profile_generator({"backend": "openrouter"})
+        self.assertIsInstance(generator, PromptedProfileGenerator)
+        self.assertEqual(generator.complete.model, "openai/test-model")
+        self.assertEqual(
+            generator.complete.base_url, "https://openrouter.example/api/v1"
+        )
+        self.assertEqual(generator.complete.api_key_env, "OPENROUTER_API_KEY")
 
 
 class RunnerTests(unittest.TestCase):
@@ -180,6 +396,35 @@ class RunnerTests(unittest.TestCase):
         first = ExperimentRunner.from_config(self.CONFIG).run()
         second = ExperimentRunner.from_config(self.CONFIG).run()
         self.assertEqual(first, second)
+
+    def test_runner_routes_forum_text_through_configured_discussion_model(self):
+        config = json.loads(json.dumps(self.CONFIG))
+        config["discussion_generation"] = {
+            "backend": "openai_compatible",
+            "model": "test-model",
+            "api_key_env": "TEST_DISCUSSION_KEY",
+        }
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch.object(
+            OpenAICompatibleChatCompletion,
+            "__call__",
+            return_value="Model-generated forum text.",
+        ) as complete:
+            result = ExperimentRunner.from_config(config).run()
+
+        self.assertEqual(complete.call_count, 8)
+        self.assertEqual(
+            result["experiment"]["model"], "openai_compatible:test-model"
+        )
+        self.assertTrue(
+            all(
+                thread["root"]["text"] == "Model-generated forum text."
+                and all(
+                    comment["text"] == "Model-generated forum text."
+                    for comment in thread["comments"]
+                )
+                for thread in result["threads"]
+            )
+        )
 
     def test_pause_json_roundtrip_and_resume_matches_uninterrupted_run(self):
         uninterrupted = ExperimentRunner.from_config(self.CONFIG).run()

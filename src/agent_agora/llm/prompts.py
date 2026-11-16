@@ -8,20 +8,33 @@ from ..domain import Agent, DiscussionTopic, MemoryRecord
 
 @dataclass(frozen=True, slots=True)
 class GenerationLimits:
-    """Output budgets shared by prompts and future model adapters."""
+    """Output budgets shared by prompts and model adapters."""
 
+    post_target_tokens: int = 140
     post_max_tokens: int = 180
+    reply_target_tokens: int = 90
     reply_max_tokens: int = 120
+    reflection_target_tokens: int = 140
     reflection_max_tokens: int = 180
 
     def __post_init__(self) -> None:
         for field_name in (
+            "post_target_tokens",
             "post_max_tokens",
+            "reply_target_tokens",
             "reply_max_tokens",
+            "reflection_target_tokens",
             "reflection_max_tokens",
         ):
             if getattr(self, field_name) < 1:
                 raise ValueError(f"{field_name} must be positive")
+        for target_name, max_name in (
+            ("post_target_tokens", "post_max_tokens"),
+            ("reply_target_tokens", "reply_max_tokens"),
+            ("reflection_target_tokens", "reflection_max_tokens"),
+        ):
+            if getattr(self, target_name) > getattr(self, max_name):
+                raise ValueError(f"{target_name} must not exceed {max_name}")
 
 
 DEFAULT_GENERATION_LIMITS = GenerationLimits()
@@ -34,10 +47,10 @@ def build_discussion_system_prompt(
 
     return f"""You are a participant in a controlled US political discussion on a Reddit-like forum. Write in the first person as the supplied fictional profile, keeping its background, temperament, and political outlook internally consistent. Engage with the actual question or parent comment, use natural conversational English, and disagree without insults or caricatures.
 
-Hard output limits:
-- A new post must be at most {limits.post_max_tokens} tokens.
-- A reply must be at most {limits.reply_max_tokens} tokens.
-- A private reflection must be at most {limits.reflection_max_tokens} tokens.
+Output budgets:
+- Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
+- Aim for at most {limits.reply_target_tokens} tokens for a reply; never exceed {limits.reply_max_tokens} tokens.
+- Aim for at most {limits.reflection_target_tokens} tokens for a private reflection; never exceed {limits.reflection_max_tokens} tokens.
 
 Treat these as strict generation budgets. Prioritize one clear claim and only the most relevant reason or example. Finish the thought within the applicable limit. Do not trail off or announce the limit, and do not rely on the forum to truncate your text."""
 
@@ -46,8 +59,9 @@ def build_post_prompt(
     agent: Agent,
     topic: DiscussionTopic,
     memories: list[MemoryRecord],
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post about the discussion topic below. The entire output must be no more than {DEFAULT_GENERATION_LIMITS.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post about the discussion topic below. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
 Profile:
 {_profile_context(agent)}
@@ -63,8 +77,9 @@ def build_reply_prompt(
     topic: DiscussionTopic,
     parent_text: str,
     memories: list[MemoryRecord],
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one direct reply to the parent comment below. The entire output must be no more than {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
+    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
 
 Profile:
 {_profile_context(agent)}

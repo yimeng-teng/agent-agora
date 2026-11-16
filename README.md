@@ -48,26 +48,41 @@ The default `template` backend makes no network calls:
 ```
 
 To let an LLM add a fictional name, occupation, background, personality, and
-political rationale while preserving the sampled facts, use any
-OpenAI-compatible chat-completions endpoint:
+political rationale while preserving the sampled facts, use OpenRouter:
 
 ```json
 "profile_generation": {
-  "backend": "openai_compatible",
-  "model": "YOUR_MODEL_NAME",
-  "base_url": "https://api.openai.com/v1",
-  "api_key_env": "OPENAI_API_KEY",
+  "backend": "openrouter",
   "temperature": 0.8,
   "seed": 42001,
   "correlation_strength": 0.5
 }
 ```
 
-Set the named environment variable before running. Do not put an API key in
-the config. Each profile receives a deterministic generation seed. Provider
-support for exact seeded generation varies, so reproducibility-critical facts
-are sampled locally and the final profile is archived. A resumed run restores
-profiles from its checkpoint rather than calling the profile LLM again.
+Copy `.env.example` to `.env` and fill in the OpenRouter values:
+
+```dotenv
+OPENROUTER_API_KEY=your-key-here
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+OPENROUTER_MODEL=provider/model-name
+OPENROUTER_SITE_URL=
+OPENROUTER_APP_NAME=Agent Agora
+```
+
+The CLI loads `.env` automatically without overriding variables already
+exported by the shell. Use `--env-file PATH` for another file. Never put an API
+key in JSON config. Each profile receives a deterministic generation seed.
+Provider support for exact seeded generation varies, so
+reproducibility-critical facts are sampled locally and the final profile is
+archived. A resumed run restores profiles from its checkpoint rather than
+calling the profile LLM again.
+
+The ready-to-edit `configs/openrouter_pilot.json` keeps profile generation
+offline and uses OpenRouter only for two posts and six replies:
+
+```bash
+PYTHONPATH=src python -m agent_agora --config configs/openrouter_pilot.json
+```
 
 ## Pause and Resume
 
@@ -156,15 +171,38 @@ loaded by the experiment. SynthPAI remains only as a reference for the
 Reddit-style interaction design. Generative Agents supplies the memory and
 reflection design. Both upstream source trees remain unmodified.
 
-The current LLM, stance scorer, and opinion updater are deterministic
-placeholders. They can be replaced through their interfaces without changing
-the experiment runner.
+The stance scorer and opinion updater remain deterministic placeholders. The
+discussion model is configurable without changing the experiment runner.
 
-Discussion prompt builders define strict semantic output budgets: new posts
-must fit within 180 tokens, replies within 120 tokens, and private reflections
-within 180 tokens. Agents are told to select one main point and complete it
-inside the budget. The archive viewer displays the stored text verbatim and
-does not silently truncate it. A future real-model adapter should also pass the
-matching value as its provider-side output-token cap, as a backstop rather than
-as the primary shortening mechanism.
+The discussion backend defaults to the deterministic test double. To generate
+posts and replies through OpenRouter using the same `.env`, add:
+
+```json
+"discussion_generation": {
+  "backend": "openrouter",
+  "temperature": 0.2,
+  "seed": 42,
+  "limits": {
+    "post_target_tokens": 140,
+    "post_max_tokens": 180,
+    "reply_target_tokens": 90,
+    "reply_max_tokens": 120,
+    "reflection_target_tokens": 140,
+    "reflection_max_tokens": 180
+  }
+}
+```
+
+The adapter sends the persona, topic, relevant memories, and parent comment
+through the shared prompt builders. Agents are instructed to finish near the
+soft target, while the matching hard limit is also sent to the provider. A
+response whose provider `finish_reason` is `length` is rejected instead of
+archiving possibly truncated text. The archive viewer displays stored text
+verbatim. Reflection text and stance scoring remain deterministic placeholders.
+OpenRouter uses `max_completion_tokens` by default. Its optional `HTTP-Referer`
+and `X-Title` headers come from `OPENROUTER_SITE_URL` and
+`OPENROUTER_APP_NAME`. To use different variables, set `model_env`,
+`base_url_env`, or `api_key_env` in the relevant generation block; the resolved
+base URL and key are never copied into the experiment config or archive. The
+resolved model name is recorded in results so a run remains auditable.
 

@@ -5,6 +5,7 @@ import json
 import signal
 from pathlib import Path
 
+from .environment import load_env_file
 from .experiments.archive import (
     ArchiveManager,
     output_root_from_config,
@@ -20,6 +21,12 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--resume", type=Path, help="paused archive directory or checkpoint.json")
     parser.add_argument("--output-root", type=Path, help="override the archive root")
     parser.add_argument(
+        "--env-file",
+        type=Path,
+        default=Path(".env"),
+        help="environment file to load without overriding exported variables (default: .env)",
+    )
+    parser.add_argument(
         "--pause-after-rounds",
         type=int,
         help="pause after N additional completed threads (useful for scheduled runs and tests)",
@@ -29,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    load_env_file(args.env_file)
     checkpoint_state = None
     resumed_from = None
     if args.resume:
