@@ -45,6 +45,7 @@ class LaBSEStanceScorer:
     """
 
     DEFAULT_MODEL = "sentence-transformers/LaBSE"
+    DEFAULT_REVISION = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
     requires_generated_statement = True
 
     def __init__(
@@ -53,6 +54,9 @@ class LaBSEStanceScorer:
         *,
         model_name: str = DEFAULT_MODEL,
         device: str | None = None,
+        cache_folder: str | None = None,
+        revision: str | None = DEFAULT_REVISION,
+        local_files_only: bool = False,
         embedder: SentenceEmbedder | None = None,
     ):
         if not anchor_pairs:
@@ -74,6 +78,9 @@ class LaBSEStanceScorer:
         self.anchor_pairs = normalized
         self.model_name = model_name
         self.device = device
+        self.cache_folder = cache_folder
+        self.revision = revision
+        self.local_files_only = local_files_only
         self._embedder = embedder
         self._axes: dict[str, list[float]] | None = None
         self.name = f"labse_cosine:{model_name}"
@@ -167,7 +174,13 @@ class LaBSEStanceScorer:
                     "install Agent Agora with `pip install -e '.[labse]'`. "
                     "The model weights are downloaded only on the first scoring run."
                 ) from error
-            self._embedder = SentenceTransformer(self.model_name, device=self.device)
+            self._embedder = SentenceTransformer(
+                self.model_name,
+                device=self.device,
+                cache_folder=self.cache_folder,
+                revision=self.revision,
+                local_files_only=self.local_files_only,
+            )
         return self._embedder
 
 
@@ -185,10 +198,15 @@ def make_stance_scorer(
     if not model_name:
         raise ValueError("stance_measurement.model must not be empty")
     device = settings.get("device")
+    cache_folder = settings.get("cache_dir")
+    revision = settings.get("revision", LaBSEStanceScorer.DEFAULT_REVISION)
     return LaBSEStanceScorer.from_topics(
         topics,
         model_name=model_name,
         device=str(device) if device is not None else None,
+        cache_folder=str(cache_folder) if cache_folder is not None else None,
+        revision=str(revision) if revision is not None else None,
+        local_files_only=bool(settings.get("local_files_only", False)),
     )
 
 

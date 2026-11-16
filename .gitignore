@@ -8,6 +8,7 @@ results/
 .venv/
 outputs/
 *.egg-info/
+models/
 
 # local credentials and endpoint settings
 .env

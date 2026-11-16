@@ -15,6 +15,9 @@ dynamics in simulated online discussions.
 pip install -e '.[labse]'
 ```
 
+See [Downloading LaBSE for Agent Agora](docs/labse_download.md) for the pinned
+revision, storage estimate, explicit download command, and offline check.
+
 ## Run
 
 From `agent-agora/`:
@@ -163,7 +166,10 @@ measurement method with:
 "stance_measurement": {
   "backend": "labse",
   "model": "sentence-transformers/LaBSE",
-  "device": "cpu"
+  "device": "cpu",
+  "cache_dir": "models/sentence-transformers",
+  "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+  "local_files_only": true
 }
 ```
 
