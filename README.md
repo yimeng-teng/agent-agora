@@ -160,3 +160,11 @@ The current LLM, stance scorer, and opinion updater are deterministic
 placeholders. They can be replaced through their interfaces without changing
 the experiment runner.
 
+Discussion prompt builders define strict semantic output budgets: new posts
+must fit within 180 tokens, replies within 120 tokens, and private reflections
+within 180 tokens. Agents are told to select one main point and complete it
+inside the budget. The archive viewer displays the stored text verbatim and
+does not silently truncate it. A future real-model adapter should also pass the
+matching value as its provider-side output-token cap, as a backstop rather than
+as the primary shortening mechanism.
+

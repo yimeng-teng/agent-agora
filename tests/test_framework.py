@@ -9,6 +9,13 @@ from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.measurement import classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
+from agent_agora.llm import (
+    DEFAULT_GENERATION_LIMITS,
+    GenerationLimits,
+    build_discussion_system_prompt,
+    build_post_prompt,
+    build_reply_prompt,
+)
 from agent_agora.personas import PopulationFactory, PromptedProfileGenerator
 from agent_agora.web import ArchiveStore
 
@@ -103,6 +110,40 @@ class TopicTests(unittest.TestCase):
     def test_unknown_topic_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown discussion topic"):
             get_topic("not_a_topic")
+
+
+class DiscussionPromptTests(unittest.TestCase):
+    def setUp(self):
+        self.agent = PopulationFactory(random.Random(3)).create(
+            {"liberal_moderate": 2}, ["immigration"]
+        )[0]
+        self.topic = get_topic("immigration")
+
+    def test_system_prompt_states_all_hard_output_limits(self):
+        prompt = build_discussion_system_prompt()
+        self.assertIn("new post must be at most 180 tokens", prompt)
+        self.assertIn("reply must be at most 120 tokens", prompt)
+        self.assertIn("private reflection must be at most 180 tokens", prompt)
+        self.assertIn("do not trail off", prompt.lower())
+        self.assertIn("do not rely on the forum to truncate", prompt.lower())
+
+    def test_action_prompts_repeat_the_applicable_limit(self):
+        post_prompt = build_post_prompt(self.agent, self.topic, [])
+        reply_prompt = build_reply_prompt(
+            self.agent, self.topic, "I think legal immigration should decrease.", []
+        )
+        self.assertIn(
+            f"no more than {DEFAULT_GENERATION_LIMITS.post_max_tokens} tokens",
+            post_prompt,
+        )
+        self.assertIn(
+            f"no more than {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens",
+            reply_prompt,
+        )
+
+    def test_generation_limits_must_be_positive(self):
+        with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):
+            GenerationLimits(reply_max_tokens=0)
 
 
 class RunnerTests(unittest.TestCase):
