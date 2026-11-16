@@ -10,6 +10,7 @@ from agent_agora.experiments import ExperimentRunner
 from agent_agora.measurement import classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
 from agent_agora.personas import PopulationFactory
+from agent_agora.web import ArchiveStore
 
 
 class PopulationTests(unittest.TestCase):
@@ -112,6 +113,24 @@ class RunnerTests(unittest.TestCase):
             self.assertTrue((completed_dir / "manifest.json").is_file())
             manifest = json.loads((paused_dir / "manifest.json").read_text())
             self.assertEqual(manifest["output_root"], directory)
+
+    def test_web_store_reads_completed_and_paused_archives(self):
+        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=1)
+        completed = ExperimentRunner.from_config(self.CONFIG).run()
+        with tempfile.TemporaryDirectory() as directory:
+            manager = ArchiveManager(Path(directory))
+            simulation_id = manager.new_simulation_id()
+            paused_dir = manager.save_paused(self.CONFIG, paused, simulation_id)
+            completed_dir = manager.save_completed(self.CONFIG, completed, simulation_id)
+            store = ArchiveStore(Path(directory))
+
+            runs = store.list_runs()
+            self.assertEqual({run["status"] for run in runs}, {"paused", "completed"})
+            paused_payload = store.load_run("paused", paused_dir.name)
+            completed_payload = store.load_run("completed", completed_dir.name)
+            self.assertEqual(paused_payload["progress"]["completed_rounds"], 1)
+            self.assertEqual(len(completed_payload["threads"]), 2)
+            self.assertEqual(completed_payload["status"], "completed")
 
 
 if __name__ == "__main__":

@@ -17,3 +17,6 @@ agent-agora = "agent_agora.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+agent_agora = ["web/static/*"]
+

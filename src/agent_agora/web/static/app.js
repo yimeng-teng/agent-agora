@@ -1,0 +1,253 @@
+const state = {
+  runs: [],
+  selectedId: null,
+  selectedRun: null,
+  statusFilter: "all",
+  query: "",
+  topic: null,
+};
+
+const elements = {
+  runList: document.querySelector("#run-list"),
+  search: document.querySelector("#run-search"),
+  refresh: document.querySelector("#refresh-button"),
+  empty: document.querySelector("#empty-state"),
+  view: document.querySelector("#run-view"),
+  title: document.querySelector("#run-title"),
+  meta: document.querySelector("#run-meta"),
+  badge: document.querySelector("#status-badge"),
+  time: document.querySelector("#archive-time"),
+  summary: document.querySelector("#summary-grid"),
+  tabs: document.querySelector("#topic-tabs"),
+  context: document.querySelector("#topic-context"),
+  threads: document.querySelector("#thread-list"),
+  stance: document.querySelector("#show-stance"),
+};
+
+async function loadRuns() {
+  elements.runList.textContent = "Loading archives…";
+  try {
+    const response = await fetch("/api/runs", { cache: "no-store" });
+    if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
+    state.runs = (await response.json()).runs;
+    renderRunList();
+  } catch (error) {
+    elements.runList.textContent = "";
+    const message = document.createElement("p");
+    message.className = "error";
+    message.textContent = error.message;
+    elements.runList.append(message);
+  }
+}
+
+function renderRunList() {
+  elements.runList.textContent = "";
+  const query = state.query.toLowerCase();
+  const visible = state.runs.filter((run) => {
+    const statusMatches = state.statusFilter === "all" || run.status === state.statusFilter;
+    const haystack = `${run.experiment_name} ${run.seed} ${run.archive_name}`.toLowerCase();
+    return statusMatches && haystack.includes(query);
+  });
+  if (!visible.length) {
+    const empty = document.createElement("p");
+    empty.className = "run-item-meta";
+    empty.textContent = "No matching archives.";
+    elements.runList.append(empty);
+    return;
+  }
+  visible.forEach((run) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `run-item${run.id === state.selectedId ? " selected" : ""}`;
+    button.addEventListener("click", () => selectRun(run));
+
+    const title = document.createElement("span");
+    title.className = "run-item-title";
+    title.textContent = run.experiment_name;
+    const meta = document.createElement("span");
+    meta.className = "run-item-meta";
+    const dot = document.createElement("span");
+    dot.className = `mini-status ${run.status}`;
+    meta.append(dot, `${run.status} · seed ${run.seed} · ${run.thread_count} threads`);
+    button.append(title, meta);
+    elements.runList.append(button);
+  });
+}
+
+async function selectRun(run) {
+  state.selectedId = run.id;
+  renderRunList();
+  elements.empty.classList.add("hidden");
+  elements.view.classList.remove("hidden");
+  elements.title.textContent = "Loading…";
+  elements.threads.textContent = "";
+  const response = await fetch(`/api/runs/${encodeURIComponent(run.status)}/${encodeURIComponent(run.archive_name)}`);
+  if (!response.ok) {
+    elements.title.textContent = "Could not load archive";
+    return;
+  }
+  state.selectedRun = await response.json();
+  const topics = normalizedTopics(state.selectedRun);
+  state.topic = topics[0]?.slug ?? null;
+  renderSelectedRun();
+}
+
+function normalizedTopics(run) {
+  if (run.experiment?.topics?.length) return run.experiment.topics;
+  return (run.experiment?.issues ?? []).map((slug) => ({
+    slug,
+    label: slug.replaceAll("_", " "),
+    discussion_prompt: "",
+  }));
+}
+
+function renderSelectedRun() {
+  const run = state.selectedRun;
+  const experiment = run.experiment ?? {};
+  const agents = new Map((run.agents ?? []).map((agent) => [agent.id, agent]));
+  const topics = normalizedTopics(run);
+  elements.title.textContent = experiment.name ?? "Simulation";
+  elements.badge.textContent = run.status;
+  elements.badge.className = `status-badge ${run.status}`;
+  elements.time.textContent = formatDate(run.archive?.archived_at);
+  elements.meta.textContent = `Seed ${experiment.seed} · ${run.archive?.simulation_id ?? "unknown simulation"}`;
+
+  const progress = run.progress;
+  const metrics = [
+    [run.agents?.length ?? 0, "Agents"],
+    [run.threads?.length ?? 0, "Threads"],
+    [run.summary?.memory_count ?? run.memories?.length ?? 0, "Memories"],
+    [progress ? `${progress.completed_rounds}/${progress.total_rounds}` : topics.length, progress ? "Rounds complete" : "Topics"],
+  ];
+  elements.summary.textContent = "";
+  metrics.forEach(([value, label]) => {
+    const card = document.createElement("div");
+    card.className = "metric";
+    const number = document.createElement("span");
+    number.className = "metric-value";
+    number.textContent = value;
+    const caption = document.createElement("span");
+    caption.className = "metric-label";
+    caption.textContent = label;
+    card.append(number, caption);
+    elements.summary.append(card);
+  });
+
+  elements.tabs.textContent = "";
+  topics.forEach((topic) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.role = "tab";
+    button.className = `topic-tab${topic.slug === state.topic ? " active" : ""}`;
+    button.textContent = topic.label;
+    button.addEventListener("click", () => {
+      state.topic = topic.slug;
+      renderSelectedRun();
+    });
+    elements.tabs.append(button);
+  });
+
+  const topic = topics.find((item) => item.slug === state.topic);
+  elements.context.textContent = "";
+  if (topic) {
+    const label = document.createElement("strong");
+    label.textContent = topic.label;
+    const prompt = document.createElement("span");
+    prompt.textContent = topic.discussion_prompt || "Discussion prompt unavailable in this archive.";
+    elements.context.append(label, prompt);
+  }
+
+  const threads = (run.threads ?? []).filter((thread) => thread.issue === state.topic);
+  renderThreads(threads, agents);
+}
+
+function renderThreads(threads, agents) {
+  elements.threads.textContent = "";
+  if (!threads.length) {
+    const empty = document.createElement("div");
+    empty.className = "no-threads";
+    empty.textContent = "No completed threads for this topic yet.";
+    elements.threads.append(empty);
+    return;
+  }
+  threads.forEach((thread, index) => {
+    const section = document.createElement("article");
+    section.className = "thread";
+    const number = document.createElement("p");
+    number.className = "thread-number";
+    number.textContent = `Thread ${index + 1}`;
+    section.append(number, commentCard(thread.root, agents, true));
+
+    const children = new Map();
+    (thread.comments ?? []).forEach((comment) => {
+      const bucket = children.get(comment.parent_id) ?? [];
+      bucket.push(comment);
+      children.set(comment.parent_id, bucket);
+    });
+    const replies = document.createElement("div");
+    replies.className = "reply-stack";
+    appendReplies(thread.root.id, replies, children, agents);
+    section.append(replies);
+    elements.threads.append(section);
+  });
+}
+
+function appendReplies(parentId, container, children, agents) {
+  (children.get(parentId) ?? []).forEach((comment) => {
+    container.append(commentCard(comment, agents, false));
+    const nested = document.createElement("div");
+    nested.className = "reply-stack";
+    appendReplies(comment.id, nested, children, agents);
+    if (nested.childElementCount) container.append(nested);
+  });
+}
+
+function commentCard(comment, agents, isRoot) {
+  const agent = agents.get(comment.author_id) ?? {};
+  const group = agent.group ?? "unknown";
+  const card = document.createElement("div");
+  card.className = `comment${isRoot ? " root" : ""}`;
+  const head = document.createElement("div");
+  head.className = "comment-head";
+  const author = document.createElement("span");
+  author.className = "author";
+  author.textContent = agent.username ?? comment.author_id;
+  const badge = document.createElement("span");
+  badge.className = `group-badge ${group.startsWith("liberal") ? "liberal" : "conservative"}`;
+  badge.textContent = group.replaceAll("_", " ");
+  head.append(author, badge);
+  if (elements.stance.checked && Number.isFinite(comment.stance)) {
+    const stance = document.createElement("span");
+    stance.className = "stance";
+    stance.textContent = `stance ${comment.stance.toFixed(3)}`;
+    head.append(stance);
+  }
+  const text = document.createElement("p");
+  text.className = "comment-text";
+  text.textContent = comment.text;
+  card.append(head, text);
+  return card;
+}
+
+function formatDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+}
+
+elements.search.addEventListener("input", (event) => {
+  state.query = event.target.value;
+  renderRunList();
+});
+document.querySelectorAll(".filter").forEach((button) => {
+  button.addEventListener("click", () => {
+    document.querySelectorAll(".filter").forEach((item) => item.classList.remove("active"));
+    button.classList.add("active");
+    state.statusFilter = button.dataset.status;
+    renderRunList();
+  });
+});
+elements.refresh.addEventListener("click", loadRuns);
+elements.stance.addEventListener("change", () => state.selectedRun && renderSelectedRun());
+
+loadRuns();

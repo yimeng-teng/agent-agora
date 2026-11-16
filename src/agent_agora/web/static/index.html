@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="description" content="Browse Agent Agora simulation posts and replies">
+    <title>Agent Agora Archive Viewer</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">Simulation archive</p>
+        <h1>Agent Agora</h1>
+      </div>
+      <button id="refresh-button" class="secondary-button" type="button">Refresh archives</button>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar" aria-label="Simulation archives">
+        <label class="search-label" for="run-search">Find a run</label>
+        <input id="run-search" type="search" placeholder="Name, seed, timestamp">
+        <div class="filter-row" role="group" aria-label="Archive status">
+          <button class="filter active" data-status="all" type="button">All</button>
+          <button class="filter" data-status="completed" type="button">Completed</button>
+          <button class="filter" data-status="paused" type="button">Paused</button>
+        </div>
+        <div id="run-list" class="run-list" aria-live="polite"></div>
+      </aside>
+
+      <main id="main-content" class="main-content">
+        <section id="empty-state" class="empty-state">
+          <div class="empty-mark">AA</div>
+          <h2>Select a simulation</h2>
+          <p>Choose an archive to inspect its discussion topics, posts, and replies.</p>
+        </section>
+
+        <section id="run-view" class="run-view hidden" aria-live="polite">
+          <div class="run-heading">
+            <div>
+              <div class="status-line">
+                <span id="status-badge" class="status-badge"></span>
+                <span id="archive-time" class="archive-time"></span>
+              </div>
+              <h2 id="run-title"></h2>
+              <p id="run-meta" class="run-meta"></p>
+            </div>
+          </div>
+          <div id="summary-grid" class="summary-grid"></div>
+          <div class="topic-section">
+            <div>
+              <p class="section-label">Discussion topic</p>
+              <div id="topic-tabs" class="topic-tabs" role="tablist"></div>
+            </div>
+            <label class="agent-toggle">
+              <input id="show-stance" type="checkbox" checked>
+              Show stance
+            </label>
+          </div>
+          <div id="topic-context" class="topic-context"></div>
+          <div id="thread-list" class="thread-list"></div>
+        </section>
+      </main>
+    </div>
+
+    <script src="/app.js" defer></script>
+  </body>
+</html>

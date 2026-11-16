@@ -53,6 +53,18 @@ outputs/
 Paused archives remain immutable after a resume, so the checkpoint and its
 completed descendant can be audited through their shared `simulation_id`.
 
+## Browse Posts and Replies
+
+Start the local read-only archive viewer:
+
+```bash
+PYTHONPATH=src python -m agent_agora.web --output-root outputs --port 8000
+```
+
+Open `http://127.0.0.1:8000`. The viewer lists completed and paused runs,
+filters threads by discussion topic, reconstructs nested replies, and shows
+agent groups and stance values. It never modifies an archive.
+
 ## Test
 
 ```bash
