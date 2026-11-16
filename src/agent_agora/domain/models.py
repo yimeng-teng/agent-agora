@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from enum import Enum
+from typing import Any
+
+
+class PoliticalGroup(str, Enum):
+    LIBERAL_MODERATE = "liberal_moderate"
+    LIBERAL_EXTREME = "liberal_extreme"
+    CONSERVATIVE_MODERATE = "conservative_moderate"
+    CONSERVATIVE_EXTREME = "conservative_extreme"
+
+    @property
+    def initial_stance(self) -> float:
+        return {
+            PoliticalGroup.LIBERAL_MODERATE: -0.35,
+            PoliticalGroup.LIBERAL_EXTREME: -0.85,
+            PoliticalGroup.CONSERVATIVE_MODERATE: 0.35,
+            PoliticalGroup.CONSERVATIVE_EXTREME: 0.85,
+        }[self]
+
+    @property
+    def is_extreme(self) -> bool:
+        return self in {PoliticalGroup.LIBERAL_EXTREME, PoliticalGroup.CONSERVATIVE_EXTREME}
+
+
+class OpinionOutcome(str, Enum):
+    ASSIMILATION = "assimilation"
+    NO_CHANGE = "no_change"
+    CONTRAST = "contrast"
+
+
+@dataclass(slots=True)
+class Agent:
+    id: str
+    username: str
+    group: PoliticalGroup
+    profile: dict[str, Any]
+    stances: dict[str, float]
+
+
+@dataclass(slots=True)
+class MemoryRecord:
+    id: str
+    agent_id: str
+    issue: str
+    kind: str
+    text: str
+    stance: float
+    importance: float
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class Comment:
+    id: str
+    thread_id: str
+    author_id: str
+    issue: str
+    text: str
+    stance: float
+    parent_id: str | None = None
+
+
+@dataclass(slots=True)
+class Thread:
+    id: str
+    issue: str
+    root: Comment
+    comments: list[Comment] = field(default_factory=list)
+
+    def add(self, comment: Comment) -> None:
+        self.comments.append(comment)
+

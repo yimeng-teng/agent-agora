@@ -1,0 +1,97 @@
+from __future__ import annotations
+
+import random
+from dataclasses import dataclass
+from typing import Protocol
+
+from ..domain import Agent, Comment, MemoryRecord, Thread
+from ..llm import LanguageModel
+from ..memory import MemoryService
+
+
+class OpinionUpdater(Protocol):
+    def update(self, agent: Agent, issue: str, encountered_stance: float) -> float: ...
+
+
+class DeterministicOpinionUpdater:
+    """Pilot rule standing in for memory-conditioned LLM opinion revision."""
+
+    def update(self, agent: Agent, issue: str, encountered_stance: float) -> float:
+        current = agent.stances[issue]
+        distance = abs(encountered_stance - current)
+        susceptibility = 0.05 if agent.group.is_extreme else 0.12
+        direction = encountered_stance - current
+        # Very distant views can produce a small contrast response.
+        delta = (-0.035 * direction) if distance > 1.35 else (susceptibility * direction)
+        updated = max(-1.0, min(1.0, current + delta))
+        agent.stances[issue] = updated
+        return updated
+
+
+@dataclass(slots=True)
+class DiscussionEngine:
+    model: LanguageModel
+    memory: MemoryService
+    updater: OpinionUpdater
+    rng: random.Random
+
+    def run_issue(
+        self,
+        agents: list[Agent],
+        issue: str,
+        rounds: int,
+        replies_per_round: int,
+    ) -> list[Thread]:
+        threads: list[Thread] = []
+        for round_index in range(rounds):
+            author = self.rng.choice(agents)
+            thread_id = f"{issue}_thread_{round_index + 1:02d}"
+            root_text = self.model.write_post(author, issue, self.memory.retrieve(author, issue, issue))
+            root = Comment(
+                id=f"{thread_id}_root",
+                thread_id=thread_id,
+                author_id=author.id,
+                issue=issue,
+                text=root_text,
+                stance=author.stances[issue],
+            )
+            thread = Thread(id=thread_id, issue=issue, root=root)
+            self._remember(author, root, "authored_post")
+            available = [agent for agent in agents if agent.id != author.id]
+            respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
+            parent = root
+            for agent in respondents:
+                encountered_stance = parent.stance
+                self._remember(agent, parent, "observed_comment")
+                self.updater.update(agent, issue, encountered_stance)
+                memories = self.memory.retrieve(agent, issue, parent.text)
+                reply = Comment(
+                    id=f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
+                    thread_id=thread_id,
+                    author_id=agent.id,
+                    issue=issue,
+                    text=self.model.write_reply(agent, issue, parent.text, memories),
+                    stance=agent.stances[issue],
+                    parent_id=parent.id,
+                )
+                thread.add(reply)
+                self._remember(agent, reply, "authored_reply")
+                self.memory.reflect_if_needed(agent, issue)
+                parent = reply
+            threads.append(thread)
+        return threads
+
+    def _remember(self, agent: Agent, comment: Comment, kind: str) -> None:
+        self.memory.add(
+            MemoryRecord(
+                id=f"{agent.id}_{comment.id}_{kind}",
+                agent_id=agent.id,
+                issue=comment.issue,
+                kind=kind,
+                text=comment.text,
+                stance=comment.stance,
+                importance=0.8 if kind == "observed_comment" else 0.6,
+                metadata={"comment_id": comment.id, "author_id": comment.author_id},
+            )
+        )
+

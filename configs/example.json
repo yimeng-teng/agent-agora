@@ -1,0 +1,23 @@
+{
+  "name": "balanced_pilot",
+  "seed": 42,
+  "population": {
+    "liberal_moderate": 3,
+    "liberal_extreme": 2,
+    "conservative_moderate": 3,
+    "conservative_extreme": 2
+  },
+  "issues": [
+    "government_assistance",
+    "business_regulation",
+    "religion_and_government",
+    "abortion_rights",
+    "immigration",
+    "same_sex_marriage"
+  ],
+  "rounds_per_issue": 2,
+  "replies_per_round": 4,
+  "reflection_threshold": 4,
+  "output": "outputs/example_run.json"
+}
+

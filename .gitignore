@@ -1,6 +1,10 @@
 # pycache
 __pycache__/
-*.pyc
+*.py[cod]
 
 # results
 results/
+.pytest_cache/
+.venv/
+outputs/
+*.egg-info/
