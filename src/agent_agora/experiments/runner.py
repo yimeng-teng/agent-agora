@@ -6,7 +6,7 @@ from dataclasses import asdict
 from typing import Any, Callable
 
 from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
-from ..domain import Agent, Comment, PoliticalGroup, Thread
+from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel
 from ..measurement import EmbeddedScorePlaceholder, classify_outcome
 from ..memory import InMemoryMemoryService
@@ -33,6 +33,7 @@ class ExperimentRunner:
         self.seed = seed
         self.population = population
         self.issues = issues
+        self.topics = get_topics(issues)
         self.rounds_per_issue = rounds_per_issue
         self.replies_per_round = replies_per_round
         self.reflection_threshold = reflection_threshold
@@ -97,11 +98,12 @@ class ExperimentRunner:
         engine = DiscussionEngine(model, memory, DeterministicOpinionUpdater(), rng)
         rounds_this_invocation = 0
         for issue_index in range(next_issue_index, len(self.issues)):
-            issue = self.issues[issue_index]
+            topic = self.topics[issue_index]
+            issue = topic.slug
             first_round = next_round_index if issue_index == next_issue_index else 0
             for round_index in range(first_round, self.rounds_per_issue):
                 all_threads.append(
-                    engine.run_round(agents, issue, round_index, self.replies_per_round)
+                    engine.run_round(agents, topic, round_index, self.replies_per_round)
                 )
                 completed_rounds += 1
                 rounds_this_invocation += 1
@@ -137,16 +139,20 @@ class ExperimentRunner:
                     for record in memory.records_for(agent.id)
                     if record.issue == issue and record.kind == "observed_comment"
                 ]
-                encountered_mean = sum(observed) / len(observed) if observed else before[agent.id][issue]
+                before_score = float(before[agent.id][issue]["score"])
+                after_score = float(after[agent.id][issue]["score"])
+                encountered_mean = sum(observed) / len(observed) if observed else before_score
                 outcome = classify_outcome(
-                    before[agent.id][issue], after[agent.id][issue], encountered_mean
+                    before_score, after_score, encountered_mean
                 )
                 measurements.append(
                     {
                         "agent_id": agent.id,
                         "issue": issue,
-                        "before": before[agent.id][issue],
-                        "after": after[agent.id][issue],
+                        "before": before_score,
+                        "after": after_score,
+                        "before_statement": before[agent.id][issue]["statement"],
+                        "after_statement": after[agent.id][issue]["statement"],
                         "encountered_mean": encountered_mean,
                         "outcome": outcome.value,
                     }
@@ -154,12 +160,13 @@ class ExperimentRunner:
 
         outcome_counts = Counter(row["outcome"] for row in measurements)
         return {
-            "schema_version": 1,
+            "schema_version": 2,
             "experiment": {
                 "name": self.name,
                 "seed": self.seed,
                 "population": self.population,
                 "issues": self.issues,
+                "topics": [asdict(topic) for topic in self.topics],
                 "rounds_per_issue": self.rounds_per_issue,
                 "replies_per_round": self.replies_per_round,
                 "model": "deterministic_fake",
@@ -215,7 +222,7 @@ class ExperimentRunner:
         rng: random.Random,
         agents: list[Agent],
         memory: InMemoryMemoryService,
-        before: dict[str, dict[str, float]],
+        before: dict[str, dict[str, dict[str, Any]]],
         threads: list[Thread],
         next_issue_index: int,
         next_round_index: int,
@@ -223,7 +230,7 @@ class ExperimentRunner:
     ) -> dict[str, Any]:
         return {
             "status": "paused",
-            "checkpoint_version": 1,
+            "checkpoint_version": 2,
             "runner_config": self.to_config(),
             "progress": {
                 "next_issue_index": next_issue_index,
@@ -256,19 +263,22 @@ class ExperimentRunner:
         }
 
     def _validate_checkpoint(self, checkpoint: dict[str, Any]) -> None:
-        if checkpoint.get("checkpoint_version") != 1:
+        if checkpoint.get("checkpoint_version") != 2:
             raise ValueError("unsupported checkpoint version")
         if checkpoint.get("runner_config") != self.to_config():
             raise ValueError("checkpoint configuration does not match the runner")
 
-    def _measure(self, agents, model, scorer) -> dict[str, dict[str, float]]:
-        return {
-            agent.id: {
-                issue: scorer.score(model.answer_stance_question(agent, issue), issue)
-                for issue in self.issues
-            }
-            for agent in agents
-        }
+    def _measure(self, agents, model, scorer) -> dict[str, dict[str, dict[str, Any]]]:
+        measurements: dict[str, dict[str, dict[str, Any]]] = {}
+        for agent in agents:
+            measurements[agent.id] = {}
+            for topic in self.topics:
+                statement = model.answer_stance_question(agent, topic)
+                measurements[agent.id][topic.slug] = {
+                    "statement": statement,
+                    "score": scorer.score(statement, topic.slug),
+                }
+        return measurements
 
 
 def _tupleize(value: Any) -> Any:

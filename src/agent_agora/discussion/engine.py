@@ -4,7 +4,7 @@ import random
 from dataclasses import dataclass
 from typing import Protocol
 
-from ..domain import Agent, Comment, MemoryRecord, Thread
+from ..domain import Agent, Comment, DiscussionTopic, MemoryRecord, Thread
 from ..llm import LanguageModel
 from ..memory import MemoryService
 
@@ -38,26 +38,29 @@ class DiscussionEngine:
     def run_issue(
         self,
         agents: list[Agent],
-        issue: str,
+        topic: DiscussionTopic,
         rounds: int,
         replies_per_round: int,
     ) -> list[Thread]:
         return [
-            self.run_round(agents, issue, round_index, replies_per_round)
+            self.run_round(agents, topic, round_index, replies_per_round)
             for round_index in range(rounds)
         ]
 
     def run_round(
         self,
         agents: list[Agent],
-        issue: str,
+        topic: DiscussionTopic,
         round_index: int,
         replies_per_round: int,
     ) -> Thread:
         """Run one checkpoint-safe thread."""
+        issue = topic.slug
         author = self.rng.choice(agents)
         thread_id = f"{issue}_thread_{round_index + 1:02d}"
-        root_text = self.model.write_post(author, issue, self.memory.retrieve(author, issue, issue))
+        root_text = self.model.write_post(
+            author, topic, self.memory.retrieve(author, issue, topic.discussion_prompt)
+        )
         root = Comment(
             id=f"{thread_id}_root",
             thread_id=thread_id,
@@ -81,7 +84,7 @@ class DiscussionEngine:
                 thread_id=thread_id,
                 author_id=agent.id,
                 issue=issue,
-                text=self.model.write_reply(agent, issue, parent.text, memories),
+                text=self.model.write_reply(agent, topic, parent.text, memories),
                 stance=agent.stances[issue],
                 parent_id=parent.id,
             )

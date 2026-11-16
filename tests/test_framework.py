@@ -8,7 +8,7 @@ from pathlib import Path
 from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.measurement import classify_outcome
-from agent_agora.domain import OpinionOutcome
+from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
 from agent_agora.personas import PopulationFactory
 
 
@@ -26,6 +26,27 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(classify_outcome(-0.5, -0.2, 0.5), OpinionOutcome.ASSIMILATION)
         self.assertEqual(classify_outcome(-0.5, -0.7, 0.5), OpinionOutcome.CONTRAST)
         self.assertEqual(classify_outcome(-0.5, -0.505, 0.5), OpinionOutcome.NO_CHANGE)
+
+
+class TopicTests(unittest.TestCase):
+    def test_catalog_contains_the_six_proposal_topics(self):
+        self.assertEqual(
+            list(TOPICS),
+            [
+                "government_assistance",
+                "business_regulation",
+                "religion_and_government",
+                "abortion_rights",
+                "immigration",
+                "same_sex_marriage",
+            ],
+        )
+        self.assertEqual(get_topic("immigration").source_question_id, "LEGALIMMIGAMT")
+        self.assertEqual(get_topic("abortion_rights").source_question_id, "ABRTLGL")
+
+    def test_unknown_topic_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "unknown discussion topic"):
+            get_topic("not_a_topic")
 
 
 class RunnerTests(unittest.TestCase):
@@ -49,6 +70,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(len(result["agents"]), 6)
         self.assertEqual(len(result["threads"]), 2)
         self.assertEqual(len(result["measurements"]), 12)
+        self.assertEqual(len(result["experiment"]["topics"]), 2)
+        self.assertIn("before_statement", result["measurements"][0])
+        self.assertIn("after_statement", result["measurements"][0])
+        first_topic = get_topic(result["threads"][0]["issue"])
+        self.assertIn(first_topic.discussion_prompt, result["threads"][0]["root"]["text"])
         self.assertEqual(sum(result["summary"]["outcome_counts"].values()), 12)
         self.assertEqual(result["summary"]["memory_count"], len(result["memories"]))
         self.assertGreater(result["summary"]["reflection_count"], 0)

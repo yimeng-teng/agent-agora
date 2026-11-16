@@ -68,6 +68,14 @@ population → pre-test → discussion → memory/reflection → opinion update
 
 Outcomes are `assimilation`, `no_change`, and `contrast`.
 
+## Discussion Topics
+
+The topic catalog defines the six proposal issues in one place. Each entry
+contains a neutral discussion prompt, a pre/post stance question, liberal and
+conservative embedding anchors, and its Pew source question ID. The same topic
+object drives stance statements, posts, and replies. Results store both the
+initial and final stance statements.
+
 ## Code Layout
 
 ```text
