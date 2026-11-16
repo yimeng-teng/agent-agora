@@ -10,7 +10,7 @@ from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel
 from ..measurement import EmbeddedScorePlaceholder, classify_outcome
 from ..memory import InMemoryMemoryService
-from ..personas import PopulationFactory
+from ..personas import PopulationFactory, make_profile_generator
 
 
 class ExperimentRunner:
@@ -24,6 +24,7 @@ class ExperimentRunner:
         rounds_per_issue: int,
         replies_per_round: int,
         reflection_threshold: int,
+        profile_generation: dict[str, Any] | None = None,
     ):
         if not issues:
             raise ValueError("at least one issue is required")
@@ -37,6 +38,7 @@ class ExperimentRunner:
         self.rounds_per_issue = rounds_per_issue
         self.replies_per_round = replies_per_round
         self.reflection_threshold = reflection_threshold
+        self.profile_generation = dict(profile_generation or {})
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ExperimentRunner":
@@ -48,6 +50,7 @@ class ExperimentRunner:
             rounds_per_issue=int(config.get("rounds_per_issue", 1)),
             replies_per_round=int(config.get("replies_per_round", 3)),
             reflection_threshold=int(config.get("reflection_threshold", 5)),
+            profile_generation=dict(config.get("profile_generation", {})),
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -59,6 +62,7 @@ class ExperimentRunner:
             "rounds_per_issue": self.rounds_per_issue,
             "replies_per_round": self.replies_per_round,
             "reflection_threshold": self.reflection_threshold,
+            "profile_generation": self.profile_generation,
         }
 
     def run(
@@ -75,7 +79,18 @@ class ExperimentRunner:
         scorer = EmbeddedScorePlaceholder()
         if checkpoint is None:
             rng = random.Random(self.seed)
-            agents = PopulationFactory(rng).create(self.population, self.issues)
+            profile_seed = int(self.profile_generation.get("seed", self.seed))
+            profile_rng = random.Random(profile_seed)
+            profile_generator = make_profile_generator(self.profile_generation)
+            correlation_strength = float(
+                self.profile_generation.get("correlation_strength", 0.5)
+            )
+            agents = PopulationFactory(
+                rng,
+                profile_rng=profile_rng,
+                profile_generator=profile_generator,
+                correlation_strength=correlation_strength,
+            ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
             before = self._measure(agents, model, scorer)
             all_threads: list[Thread] = []
@@ -171,6 +186,16 @@ class ExperimentRunner:
                 "replies_per_round": self.replies_per_round,
                 "model": "deterministic_fake",
                 "scorer": "embedded_score_placeholder",
+                "profile_generation": {
+                    **{
+                        key: value
+                        for key, value in self.profile_generation.items()
+                        if key != "api_key"
+                    },
+                    "resolved_seed": int(
+                        self.profile_generation.get("seed", self.seed)
+                    ),
+                },
             },
             "agents": [
                 {

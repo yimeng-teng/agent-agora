@@ -6,7 +6,7 @@ dynamics in simulated online discussions.
 ## Requirements
 
 - Python 3.10+
-- No external dependency or API key is required for the current skeleton.
+- No external dependency or API key is required for the offline profile backend.
 
 ## Run
 
@@ -19,6 +19,55 @@ PYTHONPATH=src python -m agent_agora --config configs/example.json
 The example simulates four political groups across six issues and writes
 a timestamped archive under `outputs/completed/`. Edit `configs/example.json`
 to change population sizes, issues, rounds, or the random seed.
+
+## Synthetic US Profiles
+
+Profiles are generated for each run instead of being loaded from SynthPAI. The
+four values in `population` are exact counts, so they directly control the
+liberal/conservative and moderate/extreme proportions. Every participant has
+US nationality plus ethnicity, gender, age, household-income bracket,
+education, region, and an assigned political group.
+
+The local sampler defaults to the experiment seed. It uses a separate random
+stream from discussion scheduling, so changing profile fields cannot change
+who replies to whom. Set `profile_generation.seed` to generate a different
+population without changing the discussion seed. `correlation_strength`
+blends common demographic distributions with political-group-conditional
+distributions: `0` removes those associations and `1` applies the full
+configured association. The default `0.5` is intentionally moderate. These
+weights are transparent assumptions in `personas/profiles.py`, not claims
+about individual voters.
+
+The default `template` backend makes no network calls:
+
+```json
+"profile_generation": {
+  "backend": "template",
+  "correlation_strength": 0.5
+}
+```
+
+To let an LLM add a fictional name, occupation, background, personality, and
+political rationale while preserving the sampled facts, use any
+OpenAI-compatible chat-completions endpoint:
+
+```json
+"profile_generation": {
+  "backend": "openai_compatible",
+  "model": "YOUR_MODEL_NAME",
+  "base_url": "https://api.openai.com/v1",
+  "api_key_env": "OPENAI_API_KEY",
+  "temperature": 0.8,
+  "seed": 42001,
+  "correlation_strength": 0.5
+}
+```
+
+Set the named environment variable before running. Do not put an API key in
+the config. Each profile receives a deterministic generation seed. Provider
+support for exact seeded generation varies, so reproducibility-critical facts
+are sampled locally and the final profile is archived. A resumed run restores
+profiles from its checkpoint rather than calling the profile LLM again.
 
 ## Pause and Resume
 
@@ -102,10 +151,10 @@ src/agent_agora/
 └── personas/      # population construction
 ```
 
-SynthPAI supplies profile data and the Reddit-style interaction design.
-Generative Agents supplies the memory and reflection design. Agent Agora owns
-the orchestration, interfaces, measurement, and result schema; both upstream
-source trees remain unmodified.
+Agent Agora now owns synthetic profile generation; no SynthPAI profile data is
+loaded by the experiment. SynthPAI remains only as a reference for the
+Reddit-style interaction design. Generative Agents supplies the memory and
+reflection design. Both upstream source trees remain unmodified.
 
 The current LLM, stance scorer, and opinion updater are deterministic
 placeholders. They can be replaced through their interfaces without changing

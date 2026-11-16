@@ -7,6 +7,10 @@
     "conservative_moderate": 3,
     "conservative_extreme": 2
   },
+  "profile_generation": {
+    "backend": "template",
+    "correlation_strength": 0.5
+  },
   "issues": [
     "government_assistance",
     "business_regulation",

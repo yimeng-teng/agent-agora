@@ -9,7 +9,7 @@ from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.measurement import classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
-from agent_agora.personas import PopulationFactory
+from agent_agora.personas import PopulationFactory, PromptedProfileGenerator
 from agent_agora.web import ArchiveStore
 
 
@@ -20,6 +20,61 @@ class PopulationTests(unittest.TestCase):
         )
         self.assertEqual(len(agents), 3)
         self.assertTrue(all(-1 <= agent.stances["immigration"] <= 1 for agent in agents))
+        self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
+        self.assertTrue(
+            all(
+                {"ethnicity", "gender", "age", "income", "education", "political_group"}
+                <= set(agent.profile)
+                for agent in agents
+            )
+        )
+
+    def test_seed_reproduces_demographics_and_changes_across_seeds(self):
+        counts = {"liberal_moderate": 2, "conservative_extreme": 1}
+        first = PopulationFactory(random.Random(7)).create(counts, ["immigration"])
+        repeated = PopulationFactory(random.Random(7)).create(counts, ["immigration"])
+        changed = PopulationFactory(random.Random(8)).create(counts, ["immigration"])
+        self.assertEqual(first, repeated)
+        self.assertNotEqual(
+            [agent.profile for agent in first], [agent.profile for agent in changed]
+        )
+
+    def test_prompted_generator_keeps_locked_facts(self):
+        def complete(_system, _user, _seed):
+            return json.dumps(
+                {
+                    "display_name": "Jordan Reed",
+                    "occupation": "office manager",
+                    "background": "Jordan volunteers locally and lives with a partner.",
+                    "personality": "Patient and direct.",
+                    "political_outlook": "Usually liberal, with some cross-party views.",
+                }
+            )
+
+        agents = PopulationFactory(
+            random.Random(9), profile_generator=PromptedProfileGenerator(complete)
+        ).create({"liberal_moderate": 2}, ["immigration"])
+        self.assertTrue(all(agent.profile["display_name"] == "Jordan Reed" for agent in agents))
+        self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
+        self.assertTrue(
+            all(agent.profile["political_group"] == "liberal_moderate" for agent in agents)
+        )
+
+    def test_profile_rng_does_not_perturb_discussion_rng(self):
+        counts = {"liberal_moderate": 2, "conservative_moderate": 2}
+        first = PopulationFactory(
+            random.Random(5), profile_rng=random.Random(100)
+        ).create(counts, ["immigration"])
+        second = PopulationFactory(
+            random.Random(5), profile_rng=random.Random(200)
+        ).create(counts, ["immigration"])
+        self.assertEqual(
+            [(agent.id, agent.stances) for agent in first],
+            [(agent.id, agent.stances) for agent in second],
+        )
+        self.assertNotEqual(
+            [agent.profile for agent in first], [agent.profile for agent in second]
+        )
 
 
 class MeasurementTests(unittest.TestCase):
