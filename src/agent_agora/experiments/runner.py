@@ -3,9 +3,10 @@ from __future__ import annotations
 import random
 from collections import Counter
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Callable
 
 from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
+from ..domain import Agent, Comment, PoliticalGroup, Thread
 from ..llm import DeterministicLanguageModel
 from ..measurement import EmbeddedScorePlaceholder, classify_outcome
 from ..memory import InMemoryMemoryService
@@ -48,25 +49,84 @@ class ExperimentRunner:
             reflection_threshold=int(config.get("reflection_threshold", 5)),
         )
 
-    def run(self) -> dict[str, Any]:
-        rng = random.Random(self.seed)
-        agents = PopulationFactory(rng).create(self.population, self.issues)
+    def to_config(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "seed": self.seed,
+            "population": self.population,
+            "issues": self.issues,
+            "rounds_per_issue": self.rounds_per_issue,
+            "replies_per_round": self.replies_per_round,
+            "reflection_threshold": self.reflection_threshold,
+        }
+
+    def run(
+        self,
+        *,
+        checkpoint: dict[str, Any] | None = None,
+        should_pause: Callable[[], bool] | None = None,
+        pause_after_rounds: int | None = None,
+    ) -> dict[str, Any]:
+        if pause_after_rounds is not None and pause_after_rounds < 1:
+            raise ValueError("pause_after_rounds must be positive")
+
         model = DeterministicLanguageModel()
         scorer = EmbeddedScorePlaceholder()
-        memory = InMemoryMemoryService(self.reflection_threshold)
-        engine = DiscussionEngine(model, memory, DeterministicOpinionUpdater(), rng)
+        if checkpoint is None:
+            rng = random.Random(self.seed)
+            agents = PopulationFactory(rng).create(self.population, self.issues)
+            memory = InMemoryMemoryService(self.reflection_threshold)
+            before = self._measure(agents, model, scorer)
+            all_threads: list[Thread] = []
+            next_issue_index = 0
+            next_round_index = 0
+            completed_rounds = 0
+        else:
+            self._validate_checkpoint(checkpoint)
+            rng = random.Random()
+            rng.setstate(_tupleize(checkpoint["rng_state"]))
+            agents = [_agent_from_dict(item) for item in checkpoint["agents"]]
+            memory = InMemoryMemoryService.from_state(checkpoint["memory"])
+            before = checkpoint["before"]
+            all_threads = [_thread_from_dict(item) for item in checkpoint["threads"]]
+            progress = checkpoint["progress"]
+            next_issue_index = int(progress["next_issue_index"])
+            next_round_index = int(progress["next_round_index"])
+            completed_rounds = int(progress["completed_rounds"])
 
-        before = self._measure(agents, model, scorer)
-        all_threads = []
-        for issue in self.issues:
-            all_threads.extend(
-                engine.run_issue(
-                    agents,
-                    issue,
-                    self.rounds_per_issue,
-                    self.replies_per_round,
+        engine = DiscussionEngine(model, memory, DeterministicOpinionUpdater(), rng)
+        rounds_this_invocation = 0
+        for issue_index in range(next_issue_index, len(self.issues)):
+            issue = self.issues[issue_index]
+            first_round = next_round_index if issue_index == next_issue_index else 0
+            for round_index in range(first_round, self.rounds_per_issue):
+                all_threads.append(
+                    engine.run_round(agents, issue, round_index, self.replies_per_round)
                 )
-            )
+                completed_rounds += 1
+                rounds_this_invocation += 1
+                following_issue = issue_index
+                following_round = round_index + 1
+                if following_round >= self.rounds_per_issue:
+                    following_issue += 1
+                    following_round = 0
+                pause_requested = should_pause is not None and should_pause()
+                pause_limit_reached = (
+                    pause_after_rounds is not None
+                    and rounds_this_invocation >= pause_after_rounds
+                )
+                if pause_requested or pause_limit_reached:
+                    return self._make_checkpoint(
+                        rng=rng,
+                        agents=agents,
+                        memory=memory,
+                        before=before,
+                        threads=all_threads,
+                        next_issue_index=following_issue,
+                        next_round_index=following_round,
+                        completed_rounds=completed_rounds,
+                    )
+
         after = self._measure(agents, model, scorer)
 
         measurements = []
@@ -149,6 +209,58 @@ class ExperimentRunner:
             },
         }
 
+    def _make_checkpoint(
+        self,
+        *,
+        rng: random.Random,
+        agents: list[Agent],
+        memory: InMemoryMemoryService,
+        before: dict[str, dict[str, float]],
+        threads: list[Thread],
+        next_issue_index: int,
+        next_round_index: int,
+        completed_rounds: int,
+    ) -> dict[str, Any]:
+        return {
+            "status": "paused",
+            "checkpoint_version": 1,
+            "runner_config": self.to_config(),
+            "progress": {
+                "next_issue_index": next_issue_index,
+                "next_round_index": next_round_index,
+                "completed_rounds": completed_rounds,
+                "total_rounds": len(self.issues) * self.rounds_per_issue,
+            },
+            "rng_state": rng.getstate(),
+            "agents": [
+                {
+                    "id": agent.id,
+                    "username": agent.username,
+                    "group": agent.group.value,
+                    "profile": agent.profile,
+                    "stances": agent.stances,
+                }
+                for agent in agents
+            ],
+            "before": before,
+            "threads": [
+                {
+                    "id": thread.id,
+                    "issue": thread.issue,
+                    "root": asdict(thread.root),
+                    "comments": [asdict(comment) for comment in thread.comments],
+                }
+                for thread in threads
+            ],
+            "memory": memory.export_state(),
+        }
+
+    def _validate_checkpoint(self, checkpoint: dict[str, Any]) -> None:
+        if checkpoint.get("checkpoint_version") != 1:
+            raise ValueError("unsupported checkpoint version")
+        if checkpoint.get("runner_config") != self.to_config():
+            raise ValueError("checkpoint configuration does not match the runner")
+
     def _measure(self, agents, model, scorer) -> dict[str, dict[str, float]]:
         return {
             agent.id: {
@@ -157,4 +269,41 @@ class ExperimentRunner:
             }
             for agent in agents
         }
+
+
+def _tupleize(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return tuple(_tupleize(item) for item in value)
+    return value
+
+
+def _agent_from_dict(item: dict[str, Any]) -> Agent:
+    return Agent(
+        id=item["id"],
+        username=item["username"],
+        group=PoliticalGroup(item["group"]),
+        profile=dict(item["profile"]),
+        stances={issue: float(score) for issue, score in item["stances"].items()},
+    )
+
+
+def _comment_from_dict(item: dict[str, Any]) -> Comment:
+    return Comment(
+        id=item["id"],
+        thread_id=item["thread_id"],
+        author_id=item["author_id"],
+        issue=item["issue"],
+        text=item["text"],
+        stance=float(item["stance"]),
+        parent_id=item.get("parent_id"),
+    )
+
+
+def _thread_from_dict(item: dict[str, Any]) -> Thread:
+    return Thread(
+        id=item["id"],
+        issue=item["issue"],
+        root=_comment_from_dict(item["root"]),
+        comments=[_comment_from_dict(comment) for comment in item["comments"]],
+    )
 

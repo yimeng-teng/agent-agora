@@ -42,44 +42,54 @@ class DiscussionEngine:
         rounds: int,
         replies_per_round: int,
     ) -> list[Thread]:
-        threads: list[Thread] = []
-        for round_index in range(rounds):
-            author = self.rng.choice(agents)
-            thread_id = f"{issue}_thread_{round_index + 1:02d}"
-            root_text = self.model.write_post(author, issue, self.memory.retrieve(author, issue, issue))
-            root = Comment(
-                id=f"{thread_id}_root",
+        return [
+            self.run_round(agents, issue, round_index, replies_per_round)
+            for round_index in range(rounds)
+        ]
+
+    def run_round(
+        self,
+        agents: list[Agent],
+        issue: str,
+        round_index: int,
+        replies_per_round: int,
+    ) -> Thread:
+        """Run one checkpoint-safe thread."""
+        author = self.rng.choice(agents)
+        thread_id = f"{issue}_thread_{round_index + 1:02d}"
+        root_text = self.model.write_post(author, issue, self.memory.retrieve(author, issue, issue))
+        root = Comment(
+            id=f"{thread_id}_root",
+            thread_id=thread_id,
+            author_id=author.id,
+            issue=issue,
+            text=root_text,
+            stance=author.stances[issue],
+        )
+        thread = Thread(id=thread_id, issue=issue, root=root)
+        self._remember(author, root, "authored_post")
+        available = [agent for agent in agents if agent.id != author.id]
+        respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
+        parent = root
+        for agent in respondents:
+            encountered_stance = parent.stance
+            self._remember(agent, parent, "observed_comment")
+            self.updater.update(agent, issue, encountered_stance)
+            memories = self.memory.retrieve(agent, issue, parent.text)
+            reply = Comment(
+                id=f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
                 thread_id=thread_id,
-                author_id=author.id,
+                author_id=agent.id,
                 issue=issue,
-                text=root_text,
-                stance=author.stances[issue],
+                text=self.model.write_reply(agent, issue, parent.text, memories),
+                stance=agent.stances[issue],
+                parent_id=parent.id,
             )
-            thread = Thread(id=thread_id, issue=issue, root=root)
-            self._remember(author, root, "authored_post")
-            available = [agent for agent in agents if agent.id != author.id]
-            respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
-            parent = root
-            for agent in respondents:
-                encountered_stance = parent.stance
-                self._remember(agent, parent, "observed_comment")
-                self.updater.update(agent, issue, encountered_stance)
-                memories = self.memory.retrieve(agent, issue, parent.text)
-                reply = Comment(
-                    id=f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
-                    thread_id=thread_id,
-                    author_id=agent.id,
-                    issue=issue,
-                    text=self.model.write_reply(agent, issue, parent.text, memories),
-                    stance=agent.stances[issue],
-                    parent_id=parent.id,
-                )
-                thread.add(reply)
-                self._remember(agent, reply, "authored_reply")
-                self.memory.reflect_if_needed(agent, issue)
-                parent = reply
-            threads.append(thread)
-        return threads
+            thread.add(reply)
+            self._remember(agent, reply, "authored_reply")
+            self.memory.reflect_if_needed(agent, issue)
+            parent = reply
+        return thread
 
     def _remember(self, agent: Agent, comment: Comment, kind: str) -> None:
         self.memory.add(

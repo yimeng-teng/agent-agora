@@ -18,6 +18,6 @@
   "rounds_per_issue": 2,
   "replies_per_round": 4,
   "reflection_threshold": 4,
-  "output": "outputs/example_run.json"
+  "output_root": "outputs"
 }
 

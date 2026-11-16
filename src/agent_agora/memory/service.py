@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import datetime
 from typing import Protocol
 
 from ..domain import Agent, MemoryRecord
@@ -64,4 +65,52 @@ class InMemoryMemoryService:
 
     def records_for(self, agent_id: str) -> list[MemoryRecord]:
         return list(self._records[agent_id])
+
+    def export_state(self) -> dict:
+        return {
+            "reflection_threshold": self.reflection_threshold,
+            "records": {
+                agent_id: [
+                    {
+                        "id": record.id,
+                        "agent_id": record.agent_id,
+                        "issue": record.issue,
+                        "kind": record.kind,
+                        "text": record.text,
+                        "stance": record.stance,
+                        "importance": record.importance,
+                        "created_at": record.created_at.isoformat(),
+                        "metadata": record.metadata,
+                    }
+                    for record in records
+                ]
+                for agent_id, records in self._records.items()
+            },
+            "last_reflected_count": [
+                {"agent_id": agent_id, "issue": issue, "count": count}
+                for (agent_id, issue), count in self._last_reflected_count.items()
+            ],
+        }
+
+    @classmethod
+    def from_state(cls, state: dict) -> "InMemoryMemoryService":
+        service = cls(int(state["reflection_threshold"]))
+        for agent_id, records in state.get("records", {}).items():
+            service._records[agent_id] = [
+                MemoryRecord(
+                    id=item["id"],
+                    agent_id=item["agent_id"],
+                    issue=item["issue"],
+                    kind=item["kind"],
+                    text=item["text"],
+                    stance=float(item["stance"]),
+                    importance=float(item["importance"]),
+                    created_at=datetime.fromisoformat(item["created_at"]),
+                    metadata=dict(item.get("metadata", {})),
+                )
+                for item in records
+            ]
+        for item in state.get("last_reflected_count", []):
+            service._last_reflected_count[(item["agent_id"], item["issue"])] = int(item["count"])
+        return service
 
