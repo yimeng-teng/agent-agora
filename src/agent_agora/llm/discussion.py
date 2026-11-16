@@ -6,6 +6,7 @@ import os
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..domain import Agent, DiscussionTopic, MemoryRecord
@@ -20,6 +21,14 @@ from .prompts import (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class CompletionResponse:
+    """Completion text plus provider-reported accounting metadata."""
+
+    text: str
+    accounting: dict[str, Any] = field(default_factory=dict)
+
+
 class DiscussionCompletion(Protocol):
     def __call__(
         self,
@@ -28,7 +37,7 @@ class DiscussionCompletion(Protocol):
         *,
         max_tokens: int,
         seed: int,
-    ) -> str: ...
+    ) -> str | CompletionResponse: ...
 
 
 class PromptedDiscussionModel:
@@ -48,6 +57,7 @@ class PromptedDiscussionModel:
         self.model_name = model_name
         self.system_prompt = build_discussion_system_prompt(limits)
         self._stance_model = DeterministicLanguageModel()
+        self._billing_records: list[dict[str, Any]] = []
 
     def write_post(
         self, agent: Agent, topic: DiscussionTopic, memories: list[MemoryRecord]
@@ -81,15 +91,60 @@ class PromptedDiscussionModel:
 
     def _complete(self, user_prompt: str, *, max_tokens: int, request_kind: str) -> str:
         request_seed = _stable_seed(self.seed, request_kind, user_prompt)
-        text = self.complete(
+        response = self.complete(
             self.system_prompt,
             user_prompt,
             max_tokens=max_tokens,
             seed=request_seed,
-        ).strip()
+        )
+        if isinstance(response, CompletionResponse):
+            text = response.text.strip()
+            self._billing_records.append(
+                {"request_kind": request_kind, **response.accounting}
+            )
+        else:
+            text = response.strip()
+            self._billing_records.append(
+                {
+                    "request_kind": request_kind,
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_usd": None,
+                    "cost_source": "unavailable",
+                }
+            )
         if not text:
             raise RuntimeError(f"discussion model returned an empty {request_kind}")
         return text
+
+    def billing_report(self) -> dict[str, Any]:
+        records = [dict(record) for record in self._billing_records]
+        priced = [record for record in records if record.get("cost_usd") is not None]
+        summary = {
+            "request_count": len(records),
+            "priced_request_count": len(priced),
+            "prompt_tokens": sum(int(record.get("prompt_tokens", 0)) for record in records),
+            "cached_prompt_tokens": sum(
+                int(record.get("cached_prompt_tokens", 0)) for record in records
+            ),
+            "completion_tokens": sum(
+                int(record.get("completion_tokens", 0)) for record in records
+            ),
+            "reasoning_tokens": sum(
+                int(record.get("reasoning_tokens", 0)) for record in records
+            ),
+            "total_tokens": sum(int(record.get("total_tokens", 0)) for record in records),
+            "cost_usd": round(sum(float(record["cost_usd"]) for record in priced), 12),
+        }
+        return {"currency": "USD", "summary": summary, "requests": records}
+
+    def restore_billing(self, report: Mapping[str, Any] | None) -> None:
+        """Restore accounting accumulated before a checkpoint."""
+
+        self._billing_records = [
+            dict(record) for record in (report or {}).get("requests", [])
+        ]
 
 
 class OpenAICompatibleChatCompletion:
@@ -105,6 +160,10 @@ class OpenAICompatibleChatCompletion:
         timeout_seconds: float = 60.0,
         max_tokens_field: str = "max_tokens",
         extra_headers: Mapping[str, str] | None = None,
+        include_usage: bool = False,
+        input_price_per_million: float | None = None,
+        cached_input_price_per_million: float | None = None,
+        output_price_per_million: float | None = None,
     ):
         if not model:
             raise ValueError("discussion_generation.model is required")
@@ -124,6 +183,10 @@ class OpenAICompatibleChatCompletion:
         self.timeout_seconds = timeout_seconds
         self.max_tokens_field = max_tokens_field
         self.extra_headers = dict(extra_headers or {})
+        self.include_usage = include_usage
+        self.input_price_per_million = input_price_per_million
+        self.cached_input_price_per_million = cached_input_price_per_million
+        self.output_price_per_million = output_price_per_million
 
     def __call__(
         self,
@@ -132,7 +195,7 @@ class OpenAICompatibleChatCompletion:
         *,
         max_tokens: int,
         seed: int,
-    ) -> str:
+    ) -> CompletionResponse:
         api_key = os.environ.get(self.api_key_env)
         if not api_key:
             raise ValueError(
@@ -148,6 +211,8 @@ class OpenAICompatibleChatCompletion:
             "seed": seed,
             self.max_tokens_field: max_tokens,
         }
+        if self.include_usage:
+            body["usage"] = {"include": True}
         headers = {
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
@@ -180,7 +245,72 @@ class OpenAICompatibleChatCompletion:
                 "discussion generation reached its hard token limit; refusing to archive "
                 "possibly truncated text"
             )
-        return text
+        return CompletionResponse(text=text, accounting=self._accounting(result, choice))
+
+    def _accounting(
+        self, result: Mapping[str, Any], choice: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        usage = result.get("usage")
+        usage = usage if isinstance(usage, Mapping) else {}
+        prompt_tokens = _nonnegative_int(usage.get("prompt_tokens"))
+        completion_tokens = _nonnegative_int(usage.get("completion_tokens"))
+        total_tokens = _nonnegative_int(
+            usage.get("total_tokens"), default=prompt_tokens + completion_tokens
+        )
+        prompt_details = usage.get("prompt_tokens_details")
+        prompt_details = prompt_details if isinstance(prompt_details, Mapping) else {}
+        completion_details = usage.get("completion_tokens_details")
+        completion_details = (
+            completion_details if isinstance(completion_details, Mapping) else {}
+        )
+        cached_tokens = _nonnegative_int(prompt_details.get("cached_tokens"))
+        reasoning_tokens = _nonnegative_int(completion_details.get("reasoning_tokens"))
+
+        provider_cost = _optional_float(usage.get("cost"))
+        if provider_cost is not None:
+            cost = provider_cost
+            cost_source = "provider"
+        else:
+            cost = self._estimated_cost(prompt_tokens, cached_tokens, completion_tokens)
+            cost_source = "configured_prices" if cost is not None else "unavailable"
+
+        return {
+            "request_id": result.get("id"),
+            "requested_model": self.model,
+            "served_model": result.get("model"),
+            "provider": result.get("provider"),
+            "finish_reason": choice.get("finish_reason"),
+            "prompt_tokens": prompt_tokens,
+            "cached_prompt_tokens": cached_tokens,
+            "completion_tokens": completion_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "total_tokens": total_tokens,
+            "cost_usd": cost,
+            "cost_source": cost_source,
+            "configured_pricing_usd_per_million": {
+                "input": self.input_price_per_million,
+                "cached_input": self.cached_input_price_per_million,
+                "output": self.output_price_per_million,
+            },
+        }
+
+    def _estimated_cost(
+        self, prompt_tokens: int, cached_tokens: int, completion_tokens: int
+    ) -> float | None:
+        if self.input_price_per_million is None or self.output_price_per_million is None:
+            return None
+        cached_rate = (
+            self.cached_input_price_per_million
+            if self.cached_input_price_per_million is not None
+            else self.input_price_per_million
+        )
+        uncached_tokens = max(0, prompt_tokens - cached_tokens)
+        cost = (
+            uncached_tokens * self.input_price_per_million
+            + cached_tokens * cached_rate
+            + completion_tokens * self.output_price_per_million
+        ) / 1_000_000
+        return round(cost, 12)
 
 
 def make_discussion_model(
@@ -263,6 +393,22 @@ def make_discussion_model(
             )
         ),
         extra_headers=extra_headers,
+        include_usage=is_openrouter,
+        input_price_per_million=_optional_price(
+            settings,
+            "input_price_per_million",
+            "OPENROUTER_INPUT_PRICE_PER_MILLION" if is_openrouter else "",
+        ),
+        cached_input_price_per_million=_optional_price(
+            settings,
+            "cached_input_price_per_million",
+            "OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION" if is_openrouter else "",
+        ),
+        output_price_per_million=_optional_price(
+            settings,
+            "output_price_per_million",
+            "OPENROUTER_OUTPUT_PRICE_PER_MILLION" if is_openrouter else "",
+        ),
     )
     return PromptedDiscussionModel(
         completion,
@@ -277,3 +423,36 @@ def _stable_seed(base_seed: int, request_kind: str, prompt: str) -> int:
         f"{base_seed}\0{request_kind}\0{prompt}".encode("utf-8")
     ).digest()
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
+
+
+def _optional_price(
+    settings: Mapping[str, Any], setting_name: str, default_env_name: str
+) -> float | None:
+    raw = setting_or_env(
+        settings,
+        setting_name,
+        env_name_setting=f"{setting_name}_env",
+        default_env_name=default_env_name,
+    )
+    if not raw:
+        return None
+    value = float(raw)
+    if value < 0:
+        raise ValueError(f"{setting_name} must not be negative")
+    return value
+
+
+def _nonnegative_int(value: Any, *, default: int = 0) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0, parsed)
+
+
+def _optional_float(value: Any) -> float | None:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed >= 0 else None

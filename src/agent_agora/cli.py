@@ -87,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         config, execution, simulation_id, resumed_from=resumed_from
     )
     print(f"completed {execution['experiment']['name']}: {len(execution['agents'])} agents")
+    billing = execution["billing"]["summary"]
+    print(
+        f"usage: {billing['total_tokens']} tokens across "
+        f"{billing['request_count']} requests; ${billing['cost_usd']:.6f} USD"
+    )
     print(f"archive: {directory}")
     return 0
 

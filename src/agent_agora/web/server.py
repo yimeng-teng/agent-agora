@@ -65,9 +65,11 @@ class ArchiveStore:
             "measurements": [],
             "initial_measurements": state.get("before", {}),
             "progress": state.get("progress", {}),
+            "billing": state.get("billing", {}),
             "summary": {
                 "memory_count": len(memories),
                 "reflection_count": sum(item.get("kind") == "reflection" for item in memories),
+                "billing": state.get("billing", {}).get("summary", {}),
             },
             "config": config,
         }
@@ -81,11 +83,13 @@ class ArchiveStore:
                 thread_count = len(payload.get("threads", []))
                 agent_count = len(payload.get("agents", []))
                 progress = None
+                billing = payload.get("billing", {}).get("summary", {})
             else:
                 state = _read_json(directory / "checkpoint.json")["state"]
                 thread_count = len(state.get("threads", []))
                 agent_count = len(state.get("agents", []))
                 progress = state.get("progress")
+                billing = state.get("billing", {}).get("summary", {})
         except (OSError, KeyError, TypeError, ValueError, json.JSONDecodeError):
             return None
         return {
@@ -100,6 +104,7 @@ class ArchiveStore:
             "thread_count": thread_count,
             "agent_count": agent_count,
             "progress": progress,
+            "billing": billing,
         }
 
     def _archive_directory(self, status: str, archive_name: str) -> Path:

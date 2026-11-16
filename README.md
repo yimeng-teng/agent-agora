@@ -64,7 +64,10 @@ Copy `.env.example` to `.env` and fill in the OpenRouter values:
 ```dotenv
 OPENROUTER_API_KEY=your-key-here
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
-OPENROUTER_MODEL=provider/model-name
+OPENROUTER_MODEL=openai/gpt-4.1-mini
+OPENROUTER_INPUT_PRICE_PER_MILLION=0.40
+OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION=0.10
+OPENROUTER_OUTPUT_PRICE_PER_MILLION=1.60
 OPENROUTER_SITE_URL=
 OPENROUTER_APP_NAME=Agent Agora
 ```
@@ -205,4 +208,15 @@ and `X-Title` headers come from `OPENROUTER_SITE_URL` and
 `base_url_env`, or `api_key_env` in the relevant generation block; the resolved
 base URL and key are never copied into the experiment config or archive. The
 resolved model name is recorded in results so a run remains auditable.
+
+OpenRouter requests ask the provider to return usage accounting. Completed
+results and paused checkpoints store a top-level `billing` object with a
+per-request ledger and totals for prompt, cached prompt, completion, reasoning,
+and total tokens. `usage.cost` from OpenRouter is authoritative. If the provider
+omits cost, Agent Agora estimates it from the three
+`OPENROUTER_*_PRICE_PER_MILLION` variables and labels the record's
+`cost_source` as `configured_prices`. These variables are a pricing snapshot;
+update them before a run if OpenRouter changes its listed rates. The CLI prints
+the final token and USD totals, and a resumed run carries forward all accounting
+from its checkpoint.
 

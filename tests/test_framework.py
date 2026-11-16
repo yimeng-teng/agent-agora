@@ -13,6 +13,7 @@ from agent_agora.environment import load_env_file
 from agent_agora.measurement import classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
 from agent_agora.llm import (
+    CompletionResponse,
     DEFAULT_GENERATION_LIMITS,
     GenerationLimits,
     OpenAICompatibleChatCompletion,
@@ -222,6 +223,9 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             "OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
             "OPENROUTER_SITE_URL": "https://example.test",
             "OPENROUTER_APP_NAME": "Agent Agora Test",
+            "OPENROUTER_INPUT_PRICE_PER_MILLION": "0.40",
+            "OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION": "0.10",
+            "OPENROUTER_OUTPUT_PRICE_PER_MILLION": "1.60",
         }
         with patch.dict(os.environ, environment):
             model = make_discussion_model(
@@ -236,6 +240,10 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertEqual(
             model.complete.max_tokens_field, "max_completion_tokens"
         )
+        self.assertTrue(model.complete.include_usage)
+        self.assertEqual(model.complete.input_price_per_million, 0.40)
+        self.assertEqual(model.complete.cached_input_price_per_million, 0.10)
+        self.assertEqual(model.complete.output_price_per_million, 1.60)
         self.assertEqual(
             model.complete.extra_headers,
             {
@@ -250,6 +258,34 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(RuntimeError, "empty post"):
             model.write_post(self.agent, self.topic, [])
+
+    def test_provider_accounting_is_accumulated(self):
+        model = PromptedDiscussionModel(
+            lambda system, user, *, max_tokens, seed: CompletionResponse(
+                "A complete contribution.",
+                {
+                    "prompt_tokens": 100,
+                    "cached_prompt_tokens": 20,
+                    "completion_tokens": 30,
+                    "reasoning_tokens": 0,
+                    "total_tokens": 130,
+                    "cost_usd": 0.000088,
+                    "cost_source": "provider",
+                },
+            )
+        )
+        model.write_post(self.agent, self.topic, [])
+        summary = model.billing_report()["summary"]
+        self.assertEqual(summary["request_count"], 1)
+        self.assertEqual(summary["prompt_tokens"], 100)
+        self.assertEqual(summary["cached_prompt_tokens"], 20)
+        self.assertEqual(summary["completion_tokens"], 30)
+        self.assertEqual(summary["cost_usd"], 0.000088)
+        restored = PromptedDiscussionModel(
+            lambda system, user, *, max_tokens, seed: "unused"
+        )
+        restored.restore_billing(model.billing_report())
+        self.assertEqual(restored.billing_report(), model.billing_report())
 
 
 class OpenAICompatibleDiscussionTests(unittest.TestCase):
@@ -274,12 +310,21 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
             captured["timeout"] = timeout
             return self.Response(
                 {
+                    "id": "generation-1",
+                    "model": "openai/gpt-4.1-mini",
+                    "provider": "OpenAI",
                     "choices": [
                         {
                             "message": {"content": "Finished thought."},
                             "finish_reason": "stop",
                         }
-                    ]
+                    ],
+                    "usage": {
+                        "prompt_tokens": 200,
+                        "completion_tokens": 50,
+                        "total_tokens": 250,
+                        "cost": 0.00016,
+                    },
                 }
             )
 
@@ -296,11 +341,36 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
                 "system prompt", "user prompt", max_tokens=120, seed=99
             )
 
-        self.assertEqual(text, "Finished thought.")
+        self.assertEqual(text.text, "Finished thought.")
+        self.assertEqual(text.accounting["prompt_tokens"], 200)
+        self.assertEqual(text.accounting["completion_tokens"], 50)
+        self.assertEqual(text.accounting["cost_usd"], 0.00016)
+        self.assertEqual(text.accounting["cost_source"], "provider")
         self.assertEqual(captured["body"]["max_tokens"], 120)
         self.assertEqual(captured["body"]["seed"], 99)
         self.assertEqual(captured["body"]["messages"][0]["content"], "system prompt")
         self.assertEqual(captured["timeout"], 7)
+
+    def test_configured_prices_estimate_cost_when_provider_omits_it(self):
+        completion = OpenAICompatibleChatCompletion(
+            model="openai/gpt-4.1-mini",
+            input_price_per_million=0.40,
+            cached_input_price_per_million=0.10,
+            output_price_per_million=1.60,
+        )
+        accounting = completion._accounting(
+            {
+                "usage": {
+                    "prompt_tokens": 1_000,
+                    "completion_tokens": 200,
+                    "total_tokens": 1_200,
+                    "prompt_tokens_details": {"cached_tokens": 250},
+                }
+            },
+            {"finish_reason": "stop"},
+        )
+        self.assertEqual(accounting["cost_source"], "configured_prices")
+        self.assertEqual(accounting["cost_usd"], 0.000645)
 
     def test_length_finish_reason_is_rejected(self):
         completion = OpenAICompatibleChatCompletion(
@@ -415,6 +485,8 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(
             result["experiment"]["model"], "openai_compatible:test-model"
         )
+        self.assertEqual(result["billing"]["summary"]["request_count"], 8)
+        self.assertEqual(result["summary"]["billing"]["request_count"], 8)
         self.assertTrue(
             all(
                 thread["root"]["text"] == "Model-generated forum text."

@@ -1,5 +1,6 @@
 from .base import LanguageModel
 from .discussion import (
+    CompletionResponse,
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
     make_discussion_model,
@@ -17,6 +18,7 @@ __all__ = [
     "LanguageModel",
     "DeterministicLanguageModel",
     "PromptedDiscussionModel",
+    "CompletionResponse",
     "OpenAICompatibleChatCompletion",
     "make_discussion_model",
     "GenerationLimits",

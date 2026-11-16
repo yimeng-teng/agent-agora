@@ -22,6 +22,11 @@
   "rounds_per_issue": 2,
   "replies_per_round": 4,
   "reflection_threshold": 4,
+  "discussion_generation": {
+    "backend": "openrouter",
+    "temperature": 0.2,
+    "seed": 42
+  },
   "output_root": "outputs"
 }
 

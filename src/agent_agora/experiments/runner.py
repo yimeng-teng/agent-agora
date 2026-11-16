@@ -117,6 +117,9 @@ class ExperimentRunner:
             next_issue_index = int(progress["next_issue_index"])
             next_round_index = int(progress["next_round_index"])
             completed_rounds = int(progress["completed_rounds"])
+            restore_billing = getattr(model, "restore_billing", None)
+            if callable(restore_billing):
+                restore_billing(checkpoint.get("billing"))
 
         engine = DiscussionEngine(model, memory, DeterministicOpinionUpdater(), rng)
         rounds_this_invocation = 0
@@ -142,6 +145,7 @@ class ExperimentRunner:
                 )
                 if pause_requested or pause_limit_reached:
                     return self._make_checkpoint(
+                        model=model,
                         rng=rng,
                         agents=agents,
                         memory=memory,
@@ -182,6 +186,7 @@ class ExperimentRunner:
                 )
 
         outcome_counts = Counter(row["outcome"] for row in measurements)
+        billing = _billing_report(model)
         return {
             "schema_version": 2,
             "experiment": {
@@ -243,6 +248,7 @@ class ExperimentRunner:
                 for record in memory.records_for(agent.id)
             ],
             "measurements": measurements,
+            "billing": billing,
             "summary": {
                 "outcome_counts": dict(sorted(outcome_counts.items())),
                 "memory_count": sum(len(memory.records_for(agent.id)) for agent in agents),
@@ -251,12 +257,14 @@ class ExperimentRunner:
                     for agent in agents
                     for record in memory.records_for(agent.id)
                 ),
+                "billing": billing["summary"],
             },
         }
 
     def _make_checkpoint(
         self,
         *,
+        model: Any,
         rng: random.Random,
         agents: list[Agent],
         memory: InMemoryMemoryService,
@@ -298,6 +306,7 @@ class ExperimentRunner:
                 for thread in threads
             ],
             "memory": memory.export_state(),
+            "billing": _billing_report(model),
         }
 
     def _validate_checkpoint(self, checkpoint: dict[str, Any]) -> None:
@@ -323,6 +332,26 @@ def _tupleize(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return tuple(_tupleize(item) for item in value)
     return value
+
+
+def _billing_report(model: Any) -> dict[str, Any]:
+    report = getattr(model, "billing_report", None)
+    if callable(report):
+        return report()
+    return {
+        "currency": "USD",
+        "summary": {
+            "request_count": 0,
+            "priced_request_count": 0,
+            "prompt_tokens": 0,
+            "cached_prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+        },
+        "requests": [],
+    }
 
 
 def _agent_from_dict(item: dict[str, Any]) -> Agent:
