@@ -17,8 +17,41 @@ PYTHONPATH=src python -m agent_agora --config configs/example.json
 ```
 
 The example simulates four political groups across six issues and writes
-`outputs/example_run.json`. Edit `configs/example.json` to change population
-sizes, issues, rounds, or the random seed.
+a timestamped archive under `outputs/completed/`. Edit `configs/example.json`
+to change population sizes, issues, rounds, or the random seed.
+
+## Pause and Resume
+
+Press `Ctrl+C` to request a safe pause. The current thread finishes before the
+checkpoint is written. A scheduled run can pause after a fixed number of
+additional threads:
+
+```bash
+PYTHONPATH=src python -m agent_agora --config configs/example.json --pause-after-rounds 2
+```
+
+Resume with the paused directory or its `checkpoint.json`:
+
+```bash
+PYTHONPATH=src python -m agent_agora --resume outputs/paused/1116_143025_balanced_pilot_seed42
+```
+
+Archives use `MMdd_HHmmss` timestamps:
+
+```text
+outputs/
+├── paused/MMdd_HHmmss_name_seedN/
+│   ├── checkpoint.json
+│   ├── config.json
+│   └── manifest.json
+└── completed/MMdd_HHmmss_name_seedN/
+    ├── config.json
+    ├── manifest.json
+    └── result.json
+```
+
+Paused archives remain immutable after a resume, so the checkpoint and its
+completed descendant can be audited through their shared `simulation_id`.
 
 ## Test
 
