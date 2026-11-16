@@ -10,7 +10,7 @@ from unittest.mock import patch
 from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.environment import load_env_file
-from agent_agora.measurement import classify_outcome
+from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
 from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
 from agent_agora.llm import (
     CompletionResponse,
@@ -96,10 +96,64 @@ class PopulationTests(unittest.TestCase):
 
 
 class MeasurementTests(unittest.TestCase):
+    class FakeEmbedder:
+        def __init__(self, vectors):
+            self.vectors = vectors
+            self.calls = []
+
+        def encode(self, sentences, **kwargs):
+            self.calls.append((list(sentences), kwargs))
+            return [self.vectors[sentence] for sentence in sentences]
+
     def test_outcome_classification(self):
         self.assertEqual(classify_outcome(-0.5, -0.2, 0.5), OpinionOutcome.ASSIMILATION)
         self.assertEqual(classify_outcome(-0.5, -0.7, 0.5), OpinionOutcome.CONTRAST)
         self.assertEqual(classify_outcome(-0.5, -0.505, 0.5), OpinionOutcome.NO_CHANGE)
+
+    def test_labse_scorer_builds_mean_difference_axis_and_projects_in_batch(self):
+        embedder = self.FakeEmbedder(
+            {
+                "liberal one": [2.0, 0.0],
+                "conservative one": [0.0, 2.0],
+                "liberal two": [1.0, 1.0],
+                "conservative two": [-1.0, 1.0],
+                "liberal answer": [2.0, -1.0],
+                "conservative answer": [-2.0, 1.0],
+                "neutral answer": [1.0, 2.0],
+            }
+        )
+        scorer = LaBSEStanceScorer(
+            {
+                "issue": [
+                    ("liberal one", "conservative one"),
+                    ("liberal two", "conservative two"),
+                ]
+            },
+            embedder=embedder,
+        )
+
+        scores = scorer.score_many(
+            [
+                ("liberal answer", "issue"),
+                ("conservative answer", "issue"),
+                ("neutral answer", "issue"),
+            ]
+        )
+
+        self.assertAlmostEqual(scores[0], -1.0)
+        self.assertAlmostEqual(scores[1], 1.0)
+        self.assertAlmostEqual(scores[2], 0.0)
+        self.assertEqual(len(embedder.calls), 2)
+        self.assertEqual(len(embedder.calls[0][0]), 4)
+        self.assertEqual(len(embedder.calls[1][0]), 3)
+
+    def test_labse_scorer_rejects_unknown_issue(self):
+        scorer = LaBSEStanceScorer(
+            {"known": [("left", "right")]},
+            embedder=self.FakeEmbedder({"left": [1.0], "right": [2.0]}),
+        )
+        with self.assertRaisesRegex(ValueError, "no ideological axis"):
+            scorer.score("answer", "unknown")
 
 
 class TopicTests(unittest.TestCase):
@@ -137,6 +191,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("at most 90 tokens for a reply", prompt)
         self.assertIn("never exceed 120 tokens", prompt)
         self.assertIn("at most 140 tokens for a private reflection", prompt)
+        self.assertIn("at most 100 tokens for a stance answer", prompt)
         self.assertIn("do not trail off", prompt.lower())
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
 
@@ -204,6 +259,13 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertIn("Aim for no more than 90 tokens", call["user"])
         self.assertIn("never exceed 120 tokens", call["user"])
         self.assertEqual(call["max_tokens"], 120)
+
+    def test_stance_answer_uses_standardized_question_and_budget(self):
+        self.model.answer_stance_question(self.agent, self.topic)
+        call = self.calls[0]
+        self.assertIn(self.topic.stance_question, call["user"])
+        self.assertIn("without a numeric score", call["user"])
+        self.assertEqual(call["max_tokens"], 140)
 
     def test_factory_builds_prompted_openai_compatible_model(self):
         model = make_discussion_model(
@@ -496,6 +558,44 @@ class RunnerTests(unittest.TestCase):
                 )
                 for thread in result["threads"]
             )
+        )
+
+    def test_labse_mode_generates_and_batches_standardized_stance_answers(self):
+        class FakeSemanticScorer:
+            name = "labse_cosine:test"
+            requires_generated_statement = True
+
+            def __init__(self):
+                self.batches = []
+
+            def score_many(self, items):
+                self.batches.append(list(items))
+                return [0.25] * len(items)
+
+        config = json.loads(json.dumps(self.CONFIG))
+        config["discussion_generation"] = {
+            "backend": "openai_compatible",
+            "model": "test-model",
+            "api_key_env": "TEST_DISCUSSION_KEY",
+        }
+        config["stance_measurement"] = {"backend": "labse", "model": "test"}
+        scorer = FakeSemanticScorer()
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.experiments.runner.make_stance_scorer",
+            return_value=scorer,
+        ), patch.object(
+            OpenAICompatibleChatCompletion,
+            "__call__",
+            return_value="Model-generated answer.",
+        ) as complete:
+            result = ExperimentRunner.from_config(config).run()
+
+        self.assertEqual(complete.call_count, 32)
+        self.assertEqual(len(scorer.batches), 2)
+        self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))
+        self.assertEqual(result["experiment"]["scorer"], "labse_cosine:test")
+        self.assertTrue(
+            all(row["before"] == 0.25 and row["after"] == 0.25 for row in result["measurements"])
         )
 
     def test_pause_json_roundtrip_and_resume_matches_uninterrupted_run(self):

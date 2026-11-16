@@ -27,6 +27,11 @@
     "temperature": 0.2,
     "seed": 42
   },
+  "stance_measurement": {
+    "backend": "labse",
+    "model": "sentence-transformers/LaBSE",
+    "device": "cpu"
+  },
   "output_root": "outputs"
 }
 

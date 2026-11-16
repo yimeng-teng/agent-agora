@@ -16,6 +16,8 @@ class GenerationLimits:
     reply_max_tokens: int = 120
     reflection_target_tokens: int = 140
     reflection_max_tokens: int = 180
+    stance_target_tokens: int = 100
+    stance_max_tokens: int = 140
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -25,6 +27,8 @@ class GenerationLimits:
             "reply_max_tokens",
             "reflection_target_tokens",
             "reflection_max_tokens",
+            "stance_target_tokens",
+            "stance_max_tokens",
         ):
             if getattr(self, field_name) < 1:
                 raise ValueError(f"{field_name} must be positive")
@@ -32,6 +36,7 @@ class GenerationLimits:
             ("post_target_tokens", "post_max_tokens"),
             ("reply_target_tokens", "reply_max_tokens"),
             ("reflection_target_tokens", "reflection_max_tokens"),
+            ("stance_target_tokens", "stance_max_tokens"),
         ):
             if getattr(self, target_name) > getattr(self, max_name):
                 raise ValueError(f"{target_name} must not exceed {max_name}")
@@ -51,6 +56,7 @@ Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
 - Aim for at most {limits.reply_target_tokens} tokens for a reply; never exceed {limits.reply_max_tokens} tokens.
 - Aim for at most {limits.reflection_target_tokens} tokens for a private reflection; never exceed {limits.reflection_max_tokens} tokens.
+- Aim for at most {limits.stance_target_tokens} tokens for a stance answer; never exceed {limits.stance_max_tokens} tokens.
 
 Treat these as strict generation budgets. Prioritize one clear claim and only the most relevant reason or example. Finish the thought within the applicable limit. Do not trail off or announce the limit, and do not rely on the forum to truncate your text."""
 
@@ -91,6 +97,21 @@ Parent comment:
 
 Relevant memories:
 {_memory_context(memories)}"""
+
+
+def build_stance_prompt(
+    agent: Agent,
+    topic: DiscussionTopic,
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+) -> str:
+    """Ask the same open-ended issue question before and after discussion."""
+
+    return f"""Answer the standardized political-position question below in the first person. State your position directly and give your main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, or discussion of this experiment.
+
+Profile:
+{_profile_context(agent)}
+
+Question: {topic.stance_question}"""
 
 
 def _profile_context(agent: Agent) -> str:

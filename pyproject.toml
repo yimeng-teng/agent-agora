@@ -11,6 +11,9 @@ requires-python = ">=3.10"
 authors = [{name = "Yimeng Teng"}]
 dependencies = []
 
+[project.optional-dependencies]
+labse = ["sentence-transformers>=3.0,<6"]
+
 [project.scripts]
 agent-agora = "agent_agora.cli:main"
 

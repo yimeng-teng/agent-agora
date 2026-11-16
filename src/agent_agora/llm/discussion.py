@@ -18,6 +18,7 @@ from .prompts import (
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
+    build_stance_prompt,
 )
 
 
@@ -56,7 +57,6 @@ class PromptedDiscussionModel:
         self.seed = seed
         self.model_name = model_name
         self.system_prompt = build_discussion_system_prompt(limits)
-        self._stance_model = DeterministicLanguageModel()
         self._billing_records: list[dict[str, Any]] = []
 
     def write_post(
@@ -86,8 +86,12 @@ class PromptedDiscussionModel:
         )
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
-        # Stance scoring is still the deterministic embedded-score placeholder.
-        return self._stance_model.answer_stance_question(agent, topic)
+        user_prompt = build_stance_prompt(agent, topic, self.limits)
+        return self._complete(
+            user_prompt,
+            max_tokens=self.limits.stance_max_tokens,
+            request_kind="stance",
+        )
 
     def _complete(self, user_prompt: str, *, max_tokens: int, request_kind: str) -> str:
         request_seed = _stable_seed(self.seed, request_kind, user_prompt)

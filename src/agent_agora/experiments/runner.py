@@ -7,8 +7,8 @@ from typing import Any, Callable
 
 from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
-from ..llm import make_discussion_model
-from ..measurement import EmbeddedScorePlaceholder, classify_outcome
+from ..llm import DeterministicLanguageModel, make_discussion_model
+from ..measurement import classify_outcome, make_stance_scorer
 from ..memory import InMemoryMemoryService
 from ..personas import PopulationFactory, make_profile_generator
 
@@ -26,6 +26,7 @@ class ExperimentRunner:
         reflection_threshold: int,
         profile_generation: dict[str, Any] | None = None,
         discussion_generation: dict[str, Any] | None = None,
+        stance_measurement: dict[str, Any] | None = None,
     ):
         if not issues:
             raise ValueError("at least one issue is required")
@@ -41,6 +42,7 @@ class ExperimentRunner:
         self.reflection_threshold = reflection_threshold
         self.profile_generation = dict(profile_generation or {})
         self.discussion_generation = dict(discussion_generation or {})
+        self.stance_measurement = dict(stance_measurement or {})
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ExperimentRunner":
@@ -54,6 +56,7 @@ class ExperimentRunner:
             reflection_threshold=int(config.get("reflection_threshold", 5)),
             profile_generation=dict(config.get("profile_generation", {})),
             discussion_generation=dict(config.get("discussion_generation", {})),
+            stance_measurement=dict(config.get("stance_measurement", {})),
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -69,6 +72,8 @@ class ExperimentRunner:
         }
         if self.discussion_generation:
             config["discussion_generation"] = self.discussion_generation
+        if self.stance_measurement:
+            config["stance_measurement"] = self.stance_measurement
         return config
 
     def run(
@@ -84,7 +89,7 @@ class ExperimentRunner:
         model = make_discussion_model(
             self.discussion_generation, experiment_seed=self.seed
         )
-        scorer = EmbeddedScorePlaceholder()
+        scorer = make_stance_scorer(self.stance_measurement, self.topics)
         if checkpoint is None:
             rng = random.Random(self.seed)
             profile_seed = int(self.profile_generation.get("seed", self.seed))
@@ -198,7 +203,10 @@ class ExperimentRunner:
                 "rounds_per_issue": self.rounds_per_issue,
                 "replies_per_round": self.replies_per_round,
                 "model": getattr(model, "model_name", "deterministic_fake"),
-                "scorer": "embedded_score_placeholder",
+                "scorer": scorer.name,
+                "stance_measurement": self.stance_measurement or {
+                    "backend": "placeholder"
+                },
                 "discussion_generation": {
                     key: value
                     for key, value in self.discussion_generation.items()
@@ -317,14 +325,25 @@ class ExperimentRunner:
 
     def _measure(self, agents, model, scorer) -> dict[str, dict[str, dict[str, Any]]]:
         measurements: dict[str, dict[str, dict[str, Any]]] = {}
+        pending: list[tuple[str, str, str]] = []
+        statement_model = (
+            model
+            if scorer.requires_generated_statement
+            else DeterministicLanguageModel()
+        )
         for agent in agents:
             measurements[agent.id] = {}
             for topic in self.topics:
-                statement = model.answer_stance_question(agent, topic)
+                statement = statement_model.answer_stance_question(agent, topic)
                 measurements[agent.id][topic.slug] = {
                     "statement": statement,
-                    "score": scorer.score(statement, topic.slug),
                 }
+                pending.append((agent.id, topic.slug, statement))
+        scores = scorer.score_many(
+            [(statement, issue) for _, issue, statement in pending]
+        )
+        for (agent_id, issue, _), score in zip(pending, scores):
+            measurements[agent_id][issue]["score"] = score
         return measurements
 
 

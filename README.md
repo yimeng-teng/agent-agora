@@ -7,6 +7,13 @@ dynamics in simulated online discussions.
 
 - Python 3.10+
 - No external dependency or API key is required for the offline profile backend.
+- The proposal's LaBSE stance measurement uses the optional `labse` dependency
+  and downloads the `sentence-transformers/LaBSE` weights on its first scoring
+  run. Install the dependency only when you are ready for that model download:
+
+```bash
+pip install -e '.[labse]'
+```
 
 ## Run
 
@@ -147,6 +154,35 @@ population → pre-test → discussion → memory/reflection → opinion update
 
 Outcomes are `assimilation`, `no_change`, and `contrast`.
 
+## LaBSE Ideological Scores
+
+Enable the proposal's [Chen et al. (2024)](https://doi.org/10.3389/fdata.2024.1330392)
+measurement method with:
+
+```json
+"stance_measurement": {
+  "backend": "labse",
+  "model": "sentence-transformers/LaBSE",
+  "device": "cpu"
+}
+```
+
+For each issue, Agent Agora embeds its paired liberal and conservative policy
+anchors and constructs the axis as the mean of
+`conservative_embedding - liberal_embedding`. It embeds all agents' answers in
+batches and reports cosine similarity with the corresponding axis. Scores are
+bounded by -1 and +1; negative values point toward the liberal anchor and
+positive values toward the conservative anchor. The raw cosine endpoints are
+mathematical bounds, so an anchor statement is not forced to score exactly -1
+or +1. Axis embeddings are cached for the duration of the run.
+
+When LaBSE measurement is enabled, the configured discussion model answers the
+same standardized issue question before discussion and after all runs end.
+Those answers and their scores are both archived. The default
+`placeholder` backend remains available for fast, dependency-free regression
+tests; it reads the deterministic test double's `[stance=...]` marker and must
+not be used for research results.
+
 ## Discussion Topics
 
 The topic catalog defines the six proposal issues in one place. Each entry
@@ -174,8 +210,9 @@ loaded by the experiment. SynthPAI remains only as a reference for the
 Reddit-style interaction design. Generative Agents supplies the memory and
 reflection design. Both upstream source trees remain unmodified.
 
-The stance scorer and opinion updater remain deterministic placeholders. The
-discussion model is configurable without changing the experiment runner.
+The opinion updater remains a deterministic placeholder. Stance measurement is
+configurable: the dependency-free placeholder supports tests, while the LaBSE
+backend implements the proposal's embedding projection method.
 
 The discussion backend defaults to the deterministic test double. To generate
 posts and replies through OpenRouter using the same `.env`, add:
@@ -201,7 +238,9 @@ through the shared prompt builders. Agents are instructed to finish near the
 soft target, while the matching hard limit is also sent to the provider. A
 response whose provider `finish_reason` is `length` is rejected instead of
 archiving possibly truncated text. The archive viewer displays stored text
-verbatim. Reflection text and stance scoring remain deterministic placeholders.
+verbatim. Reflection text remains a deterministic placeholder. With LaBSE
+measurement enabled, stance answers are generated through the configured model
+and embedded locally.
 OpenRouter uses `max_completion_tokens` by default. Its optional `HTTP-Referer`
 and `X-Title` headers come from `OPENROUTER_SITE_URL` and
 `OPENROUTER_APP_NAME`. To use different variables, set `model_env`,

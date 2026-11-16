@@ -1,4 +1,14 @@
-from .stance import EmbeddedScorePlaceholder, classify_outcome
+from .stance import (
+    EmbeddedScorePlaceholder,
+    LaBSEStanceScorer,
+    classify_outcome,
+    make_stance_scorer,
+)
 
-__all__ = ["EmbeddedScorePlaceholder", "classify_outcome"]
+__all__ = [
+    "EmbeddedScorePlaceholder",
+    "LaBSEStanceScorer",
+    "make_stance_scorer",
+    "classify_outcome",
+]
 
