@@ -59,10 +59,9 @@ def main() -> int:
     )
     embedding = model.encode(
         ["Agent Agora LaBSE download verification."],
-        convert_to_numpy=False,
         show_progress_bar=False,
     )
-    shape = tuple(embedding.shape) if hasattr(embedding, "shape") else None
+    shape = tuple(embedding.shape)
     if shape != (1, 768):
         raise RuntimeError(f"unexpected LaBSE embedding shape: {shape!r}")
     print("Verified LaBSE embedding shape: (1, 768)")
