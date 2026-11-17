@@ -21,5 +21,5 @@ agent-agora = "agent_agora.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-agent_agora = ["web/static/*"]
+agent_agora = ["web/static/*", "data/*"]
 

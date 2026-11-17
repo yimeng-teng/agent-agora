@@ -1,4 +1,5 @@
 from .factory import PopulationFactory
+from .names import UniqueNameAssigner
 from .profiles import (
     DemographicSampler,
     ProfileConstraints,
@@ -16,6 +17,7 @@ __all__ = [
     "ProfileGenerator",
     "PromptedProfileGenerator",
     "TemplateProfileGenerator",
+    "UniqueNameAssigner",
     "build_profile_prompt",
     "make_profile_generator",
 ]

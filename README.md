@@ -44,12 +44,24 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
 2. Choose `profile_generation.backend`:
-   - **`template`** — local sampler only; name/background/voice from templates; no network.
-   - **`openrouter`** — same sampled facts (including occupation, household, urbanicity, and communication traits), then one LLM call per agent for name, background, voice, and outlook; needs `.env`.
+   - **`template`** — local sampler only; background/voice from templates; no network.
+   - **`openrouter`** — same locked facts, then one LLM call per agent for background, voice, and outlook; needs `.env`. Names stay locked.
+
+Demographics are drawn as **one recoded ACS PUMS adult** (age, education, income, occupation, household, region, urbanicity, ethnicity stay on the same row). Communication traits are independent. Display names are fictional, matched to ethnicity, and unique **inside one run**.
+
+Build or refresh the extract:
+
+```bash
+# After unzipping 2023 ACS 1-year person/household CSVs locally:
+python scripts/prepare_acs_pums.py --from-dir /path/to/pums_csv
+# Tests/offline stand-in only:
+python scripts/prepare_acs_pums.py --fixture
+```
 
 3. Optional tuning:
-   - `correlation_strength` (default `0.5`): demographic ↔ political group blend (`0` = none, `1` = full configured association).
+   - `correlation_strength` (default `0.5`): reweight ACS rows toward group-typical margins (`0` = ACS weights only).
    - `profile_generation.seed`: defaults to experiment `seed`; change it to reshuffle demographics without changing discussion scheduling.
+   - `profile_generation.acs_path`: override the packaged extract.
 
 4. Run the experiment; profiles are embedded in the archive (`result.json` / checkpoint), not written as a standalone file first.
 
@@ -67,6 +79,19 @@ Minimal offline profile block:
   "correlation_strength": 0.5
 }
 ```
+
+### CCES complete-case screening (optional)
+
+After downloading CCES Common Content locally (for example `CCES24_Common_OUTPUT_vv_topost_final.csv` under `data/cces/`, gitignored):
+
+```bash
+python scripts/analyze_cces_completeness.py \
+  --input data/cces/CCES24_Common_OUTPUT_vv_topost_final.csv \
+  --output ../dev/cces_completeness_report.md \
+  --write-complete data/cces/cces24_complete.csv.gz
+```
+
+The report lists the complete-row share, missing counts per required column, and weighted balance checks for gender, partisanship (`pid7`), ideology (`ideo5`), and race (full sample vs complete cases). Rows with refusal/skip codes (7–9, etc.) count as missing.
 
 LLM-enriched profiles (add `.env`, then):
 

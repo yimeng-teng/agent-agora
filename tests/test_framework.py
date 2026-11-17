@@ -26,8 +26,12 @@ from agent_agora.llm import (
 from agent_agora.personas import (
     PopulationFactory,
     PromptedProfileGenerator,
+    UniqueNameAssigner,
     make_profile_generator,
 )
+from agent_agora.personas.acs import recode_person
+from agent_agora.personas.cces_completeness import analyze_csv, write_complete_rows
+from agent_agora.personas.names import surnames_for
 from agent_agora.web import ArchiveStore
 
 
@@ -78,8 +82,7 @@ class PopulationTests(unittest.TestCase):
         def complete(_system, _user, _seed):
             return json.dumps(
                 {
-                    "display_name": "Jordan Reed",
-                    "background": "Jordan volunteers locally and lives with a partner.",
+                    "background": "They volunteer locally and live with a partner.",
                     "personality": "Patient and direct.",
                     "political_outlook": "Usually liberal, with some cross-party views.",
                 }
@@ -88,12 +91,92 @@ class PopulationTests(unittest.TestCase):
         agents = PopulationFactory(
             random.Random(9), profile_generator=PromptedProfileGenerator(complete)
         ).create({"liberal_moderate": 2}, ["immigration"])
-        self.assertTrue(all(agent.profile["display_name"] == "Jordan Reed" for agent in agents))
+        names = [agent.profile["display_name"] for agent in agents]
+        self.assertEqual(len(names), len(set(names)))
         self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
         self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
         self.assertTrue(
             all(agent.profile["political_group"] == "liberal_moderate" for agent in agents)
         )
+        self.assertTrue(
+            all(agent.profile["background"].startswith("They volunteer") for agent in agents)
+        )
+
+    def test_names_are_unique_in_a_run_and_match_ethnicity(self):
+        agents = PopulationFactory(random.Random(11)).create(
+            {
+                "liberal_moderate": 8,
+                "liberal_extreme": 8,
+                "conservative_moderate": 8,
+                "conservative_extreme": 8,
+            },
+            ["immigration"],
+        )
+        names = [agent.profile["display_name"] for agent in agents]
+        self.assertEqual(len(names), len(set(name.lower() for name in names)))
+        for agent in agents:
+            ethnicity = agent.profile["ethnicity"]
+            if ethnicity == "Multiracial":
+                continue
+            last = agent.profile["display_name"].split()[-1]
+            self.assertIn(last, surnames_for(ethnicity))
+
+    def test_separate_runs_may_reuse_names(self):
+        counts = {"liberal_moderate": 2, "conservative_moderate": 2}
+        first = PopulationFactory(random.Random(3)).create(counts, ["immigration"])
+        second = PopulationFactory(random.Random(3)).create(counts, ["immigration"])
+        self.assertEqual(
+            [agent.profile["display_name"] for agent in first],
+            [agent.profile["display_name"] for agent in second],
+        )
+
+    def test_name_assigner_uses_hispanic_surnames(self):
+        assigner = UniqueNameAssigner(random.Random(4))
+        last = assigner.assign("Hispanic or Latino", "woman").split()[-1]
+        self.assertIn(last, surnames_for("Hispanic or Latino"))
+
+    def test_cces_complete_row_filter_and_balance(self):
+        path = Path(__file__).with_name("fixtures") / "cces_mini.csv"
+        report = analyze_csv(path)
+        self.assertEqual(report.total_rows, 4)
+        self.assertEqual(report.complete_rows, 2)
+        self.assertEqual(report.complete_share, 0.5)
+        self.assertLess(
+            report.all_distributions["gender"].pct("woman"),
+            report.complete_distributions["gender"].pct("woman"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "complete.csv"
+            total, written = write_complete_rows(path, out)
+            self.assertEqual(total, 4)
+            self.assertEqual(written, 2)
+
+    def test_acs_recode_keeps_joint_person_housing_fields(self):
+        adult = recode_person(
+            {
+                "AGEP": "41",
+                "ST": "06",
+                "PWGTP": "12",
+                "SEX": "2",
+                "RAC1P": "1",
+                "HISP": "2",
+                "SCHL": "21",
+                "PINCP": "40000",
+                "ESR": "1",
+                "SCH": "1",
+                "OCCP": "2320",
+                "MAR": "1",
+            },
+            {"HINCP": "88000", "HHT": "1", "BLD": "05", "HUPAC": "1"},
+        )
+        self.assertIsNotNone(adult)
+        self.assertEqual(adult.ethnicity, "Hispanic or Latino")
+        self.assertEqual(adult.education, "bachelor's degree")
+        self.assertEqual(adult.income, "$60,000-$99,999")
+        self.assertEqual(adult.region, "West")
+        self.assertEqual(adult.urbanicity, "urban")
+        self.assertEqual(adult.occupation, "teacher")
+        self.assertEqual(adult.household, "married with young children")
 
     def test_profile_rng_does_not_perturb_discussion_rng(self):
         counts = {"liberal_moderate": 2, "conservative_moderate": 2}

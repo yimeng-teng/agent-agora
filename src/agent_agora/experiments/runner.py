@@ -103,6 +103,7 @@ class ExperimentRunner:
                 profile_rng=profile_rng,
                 profile_generator=profile_generator,
                 correlation_strength=correlation_strength,
+                acs_path=self.profile_generation.get("acs_path") or None,
             ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
             before = self._measure(agents, model, scorer)
