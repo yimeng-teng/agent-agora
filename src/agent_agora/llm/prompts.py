@@ -50,7 +50,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are a participant in a controlled US political discussion on a Reddit-like forum. Write in the first person as the supplied fictional profile, keeping its background, temperament, and political outlook internally consistent. Engage with the actual question or parent comment, use natural conversational English, and disagree without insults or caricatures.
+    return f"""You are a participant in a controlled US political discussion on a Reddit-like forum. Write in the first person as the supplied fictional profile. Match its Voice (bluntness, sentence length, certainty, and whether it uses examples). Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment, use natural conversational English, and disagree without insults or caricatures.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -115,13 +115,39 @@ Question: {topic.stance_question}"""
 
 
 def _profile_context(agent: Agent) -> str:
-    public_profile = {
-        key: value
-        for key, value in agent.profile.items()
-        if key not in {"generation_seed"}
-    }
-    public_profile["current_stance"] = agent.stances
-    return json.dumps(public_profile, ensure_ascii=False, sort_keys=True)
+    profile = agent.profile
+    name = str(profile.get("display_name") or agent.username)
+    header = ", ".join(
+        part
+        for part in (
+            name,
+            str(profile["age"]) if profile.get("age") is not None else "",
+            str(profile.get("urbanicity") or ""),
+            str(profile.get("occupation") or ""),
+            str(profile.get("household") or ""),
+        )
+        if part and part != "not specified"
+    )
+    lived = "; ".join(
+        part
+        for part in (
+            str(profile.get("gender") or ""),
+            str(profile.get("ethnicity") or ""),
+            str(profile.get("region") or ""),
+            str(profile.get("education") or ""),
+            f"income {profile['income']}" if profile.get("income") else "",
+        )
+        if part
+    )
+    return "\n".join(
+        (
+            header,
+            f"Voice: {profile.get('personality') or 'natural conversational English'}",
+            f"Lived context: {lived}" if lived else "Lived context: not specified",
+            f"Outlook: {profile.get('political_outlook') or profile.get('ideology') or agent.group.value}",
+            f"Current stance: {json.dumps(agent.stances, ensure_ascii=False, sort_keys=True)}",
+        )
+    )
 
 
 def _memory_context(memories: list[MemoryRecord]) -> str:

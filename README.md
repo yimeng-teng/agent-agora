@@ -44,8 +44,8 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
 2. Choose `profile_generation.backend`:
-   - **`template`** — local sampler only; fictional name/occupation from templates; no network.
-   - **`openrouter`** — same sampled facts, then one LLM call per agent for name, occupation, background, personality, rationale; needs `.env`.
+   - **`template`** — local sampler only; name/background/voice from templates; no network.
+   - **`openrouter`** — same sampled facts (including occupation, household, urbanicity, and communication traits), then one LLM call per agent for name, background, voice, and outlook; needs `.env`.
 
 3. Optional tuning:
    - `correlation_strength` (default `0.5`): demographic ↔ political group blend (`0` = none, `1` = full configured association).

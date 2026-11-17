@@ -41,11 +41,28 @@ class PopulationTests(unittest.TestCase):
         self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
         self.assertTrue(
             all(
-                {"ethnicity", "gender", "age", "income", "education", "political_group"}
+                {
+                    "ethnicity",
+                    "gender",
+                    "age",
+                    "income",
+                    "education",
+                    "urbanicity",
+                    "occupation",
+                    "household",
+                    "agreeableness",
+                    "expressiveness",
+                    "conflict_style",
+                    "certainty",
+                    "political_group",
+                }
                 <= set(agent.profile)
                 for agent in agents
             )
         )
+        self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
+        personalities = {agent.profile["personality"] for agent in agents}
+        self.assertGreaterEqual(len(personalities), 2)
 
     def test_seed_reproduces_demographics_and_changes_across_seeds(self):
         counts = {"liberal_moderate": 2, "conservative_extreme": 1}
@@ -62,7 +79,6 @@ class PopulationTests(unittest.TestCase):
             return json.dumps(
                 {
                     "display_name": "Jordan Reed",
-                    "occupation": "office manager",
                     "background": "Jordan volunteers locally and lives with a partner.",
                     "personality": "Patient and direct.",
                     "political_outlook": "Usually liberal, with some cross-party views.",
@@ -74,6 +90,7 @@ class PopulationTests(unittest.TestCase):
         ).create({"liberal_moderate": 2}, ["immigration"])
         self.assertTrue(all(agent.profile["display_name"] == "Jordan Reed" for agent in agents))
         self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
+        self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
         self.assertTrue(
             all(agent.profile["political_group"] == "liberal_moderate" for agent in agents)
         )
@@ -208,6 +225,8 @@ class DiscussionPromptTests(unittest.TestCase):
             f"never exceed {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens",
             reply_prompt,
         )
+        self.assertIn("Voice:", post_prompt)
+        self.assertNotIn("generation_seed", post_prompt)
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):

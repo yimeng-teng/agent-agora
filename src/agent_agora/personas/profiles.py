@@ -37,6 +37,76 @@ INCOME_BRACKETS = (
     "$150,000 or more",
 )
 REGIONS = ("Northeast", "Midwest", "South", "West")
+URBANICITIES = ("urban", "suburban", "rural")
+AGREEABLENESS = ("warm and conciliatory", "polite but firm", "blunt")
+EXPRESSIVENESS = (
+    "short assertions",
+    "one concrete example then the point",
+    "story-first",
+)
+CONFLICT_STYLES = ("avoids fights", "pushes back once then lets go", "argues the point")
+CERTAINTY = ("often hedges", "states a view then allows doubt", "very sure")
+# label, min/max education index, min/max income index, min/max age
+OCCUPATIONS = (
+    ("cashier", 0, 1, 0, 1, 18, 70),
+    ("home health aide", 0, 1, 0, 1, 20, 70),
+    ("warehouse worker", 0, 1, 0, 1, 18, 60),
+    ("truck driver", 0, 1, 1, 2, 23, 65),
+    ("office administrator", 1, 2, 1, 2, 22, 65),
+    ("restaurant manager", 1, 2, 1, 3, 24, 60),
+    ("retail store manager", 1, 2, 1, 2, 25, 60),
+    ("electrician", 1, 2, 2, 3, 22, 65),
+    ("construction supervisor", 0, 2, 2, 3, 28, 65),
+    ("nurse", 1, 3, 2, 3, 23, 65),
+    ("public school teacher", 2, 3, 1, 3, 23, 65),
+    ("social worker", 2, 3, 1, 2, 24, 65),
+    ("accountant", 2, 3, 2, 4, 24, 65),
+    ("software developer", 2, 3, 3, 4, 22, 60),
+    ("small-business owner", 1, 3, 2, 4, 28, 70),
+    ("physician assistant", 3, 3, 3, 4, 26, 65),
+    ("college student / part-time barista", 0, 2, 0, 1, 18, 29),
+    ("retired postal worker", 0, 2, 1, 2, 62, 84),
+)
+# label, min age, max age
+HOUSEHOLDS = (
+    ("single renter", 18, 40),
+    ("lives with roommates", 18, 34),
+    ("lives with a partner, no children", 22, 55),
+    ("married, no children", 25, 70),
+    ("married with young children", 24, 45),
+    ("married with teenage children", 35, 58),
+    ("single parent", 22, 50),
+    ("empty nester", 50, 84),
+    ("lives with an aging parent", 30, 64),
+)
+_LIBERAL_HOUSEHOLDS = {
+    "single renter",
+    "lives with roommates",
+    "lives with a partner, no children",
+}
+_CONSERVATIVE_HOUSEHOLDS = {
+    "married, no children",
+    "married with young children",
+    "married with teenage children",
+    "empty nester",
+}
+FIRST_NAMES = {
+    "woman": ("Maya", "Priya", "Elena", "Keisha", "Hannah", "Sofia", "Lauren", "Mei"),
+    "man": ("Owen", "Marcus", "Diego", "Nathan", "Jamal", "Wei", "Patrick", "Luis"),
+    "non-binary": ("Riley", "Jordan", "Avery", "Cameron", "Quinn", "Reese"),
+}
+LAST_NAMES = (
+    "Reed",
+    "Nguyen",
+    "Patel",
+    "Garcia",
+    "Brooks",
+    "Walsh",
+    "Kim",
+    "Hassan",
+    "Okafor",
+    "Bennett",
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +120,13 @@ class ProfileConstraints:
     income: str
     education: str
     region: str
+    urbanicity: str
+    occupation: str
+    household: str
+    agreeableness: str
+    expressiveness: str
+    conflict_style: str
+    certainty: str
     political_group: str
     ideology: str
     generation_seed: int
@@ -85,12 +162,21 @@ class DemographicSampler:
             }[self._side(group)],
         )
         low, high = (int(value) for value in age_band.split("-"))
+        age = self.rng.randint(low, high)
         education = self._sample(
             EDUCATION_LEVELS,
             (0.34, 0.28, 0.23, 0.15),
             {
                 "liberal": (0.26, 0.25, 0.29, 0.20),
                 "conservative": (0.38, 0.32, 0.20, 0.10),
+            }[self._side(group)],
+        )
+        income = self._sample(
+            INCOME_BRACKETS,
+            (0.22, 0.24, 0.23, 0.17, 0.14),
+            {
+                "liberal": (0.24, 0.23, 0.21, 0.17, 0.15),
+                "conservative": (0.19, 0.24, 0.25, 0.18, 0.14),
             }[self._side(group)],
         )
         return ProfileConstraints(
@@ -111,15 +197,8 @@ class DemographicSampler:
                     "conservative": (0.46, 0.535, 0.005),
                 }[self._side(group)],
             ),
-            age=self.rng.randint(low, high),
-            income=self._sample(
-                INCOME_BRACKETS,
-                (0.22, 0.24, 0.23, 0.17, 0.14),
-                {
-                    "liberal": (0.24, 0.23, 0.21, 0.17, 0.15),
-                    "conservative": (0.19, 0.24, 0.25, 0.18, 0.14),
-                }[self._side(group)],
-            ),
+            age=age,
+            income=income,
             education=education,
             region=self._sample(
                 REGIONS,
@@ -129,10 +208,60 @@ class DemographicSampler:
                     "conservative": (0.13, 0.24, 0.48, 0.15),
                 }[self._side(group)],
             ),
+            urbanicity=self._sample(
+                URBANICITIES,
+                (0.31, 0.55, 0.14),
+                {
+                    "liberal": (0.42, 0.48, 0.10),
+                    "conservative": (0.20, 0.58, 0.22),
+                }[self._side(group)],
+            ),
+            occupation=self._sample_occupation(education, income, age),
+            household=self._sample_household(group, age),
+            agreeableness=self.rng.choice(AGREEABLENESS),
+            expressiveness=self.rng.choice(EXPRESSIVENESS),
+            conflict_style=self.rng.choice(CONFLICT_STYLES),
+            certainty=self.rng.choice(CERTAINTY),
             political_group=group.value,
             ideology=group.value.replace("_", " "),
             generation_seed=self.rng.randrange(0, 2**31),
         )
+
+    def _sample_occupation(self, education: str, income: str, age: int) -> str:
+        edu = EDUCATION_LEVELS.index(education)
+        inc = INCOME_BRACKETS.index(income)
+        matched = [
+            label
+            for label, min_edu, max_edu, min_inc, max_inc, min_age, max_age in OCCUPATIONS
+            if min_edu <= edu <= max_edu
+            and min_inc <= inc <= max_inc
+            and min_age <= age <= max_age
+        ]
+        if not matched:
+            matched = [
+                label
+                for label, min_edu, max_edu, _min_inc, _max_inc, min_age, max_age in OCCUPATIONS
+                if min_edu <= edu <= max_edu and min_age <= age <= max_age
+            ]
+        if not matched:
+            matched = [
+                label
+                for label, _min_edu, _max_edu, _min_inc, _max_inc, min_age, max_age in OCCUPATIONS
+                if min_age <= age <= max_age
+            ]
+        return self.rng.choice(matched)
+
+    def _sample_household(self, group: PoliticalGroup, age: int) -> str:
+        rows = [row for row in HOUSEHOLDS if row[1] <= age <= row[2]] or list(HOUSEHOLDS)
+        labels = tuple(row[0] for row in rows)
+        lean = (
+            _LIBERAL_HOUSEHOLDS
+            if self._side(group) == "liberal"
+            else _CONSERVATIVE_HOUSEHOLDS
+        )
+        baseline = tuple(1.0 for _ in labels)
+        associated = tuple(1.25 if label in lean else 0.85 for label in labels)
+        return self._sample(labels, baseline, associated)
 
     def _sample(
         self,
@@ -155,17 +284,24 @@ class TemplateProfileGenerator:
     """Offline generator used for tests and runs that should make no API calls."""
 
     def generate(self, constraints: ProfileConstraints) -> dict[str, Any]:
+        rng = random.Random(constraints.generation_seed)
+        first = rng.choice(FIRST_NAMES[constraints.gender])
+        last = rng.choice(LAST_NAMES)
+        display_name = f"{first} {last}"
         facts = asdict(constraints)
         facts.update(
             {
-                "display_name": f"Participant {constraints.generation_seed:08x}"[-20:],
-                "occupation": "not specified",
+                "display_name": display_name,
                 "background": (
-                    f"A {constraints.age}-year-old {constraints.gender} from the "
-                    f"{constraints.region}, with {constraints.education} and an annual "
-                    f"household income of {constraints.income}."
+                    f"{display_name} is a {constraints.age}-year-old {constraints.gender} "
+                    f"and {constraints.occupation} in the {constraints.urbanicity} "
+                    f"{constraints.region}; {constraints.household}, with "
+                    f"{constraints.education} and household income of {constraints.income}."
                 ),
-                "personality": "Thoughtful, conversational, and willing to explain disagreements.",
+                "personality": (
+                    f"{constraints.agreeableness}; prefers {constraints.expressiveness}; "
+                    f"{constraints.conflict_style}; {constraints.certainty}."
+                ),
                 "political_outlook": (
                     f"Generally identifies with a {constraints.ideology} political outlook."
                 ),
@@ -184,10 +320,9 @@ def build_profile_prompt(constraints: ProfileConstraints) -> str:
 
 Return a JSON object with exactly these additional string fields:
 - display_name: a fictional ordinary US name
-- occupation: plausible given age, education, income, and region
-- background: 2-4 sentences about household, work, community, and lived experience
-- personality: 1-2 sentences describing communication style and temperament
-- political_outlook: 2-3 sentences explaining priorities consistent with the assigned ideology
+- background: 2-4 sentences that mention the locked occupation, household, urbanicity, and community. Do not contradict locked facts.
+- personality: 1-2 sentences of forum voice from the locked communication traits only. Do not restate ideology.
+- political_outlook: 2-3 sentences explaining priorities consistent with the assigned ideology, grounded in work or household when natural
 
 Do not repeat or modify the locked fields; they will be merged into the final record by the application."""
 
@@ -197,7 +332,6 @@ class PromptedProfileGenerator:
 
     REQUIRED_FIELDS = (
         "display_name",
-        "occupation",
         "background",
         "personality",
         "political_outlook",
