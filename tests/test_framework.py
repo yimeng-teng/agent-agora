@@ -25,7 +25,7 @@ from agent_agora.llm import (
 )
 from agent_agora.personas import (
     PopulationFactory,
-    PromptedProfileGenerator,
+    TemplateProfileGenerator,
     UniqueNameAssigner,
     make_profile_generator,
 )
@@ -78,29 +78,10 @@ class PopulationTests(unittest.TestCase):
             [agent.profile for agent in first], [agent.profile for agent in changed]
         )
 
-    def test_prompted_generator_keeps_locked_facts(self):
-        def complete(_system, _user, _seed):
-            return json.dumps(
-                {
-                    "background": "They volunteer locally and live with a partner.",
-                    "personality": "Patient and direct.",
-                    "political_outlook": "Usually liberal, with some cross-party views.",
-                }
-            )
-
-        agents = PopulationFactory(
-            random.Random(9), profile_generator=PromptedProfileGenerator(complete)
-        ).create({"liberal_moderate": 2}, ["immigration"])
-        names = [agent.profile["display_name"] for agent in agents]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
-        self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
-        self.assertTrue(
-            all(agent.profile["political_group"] == "liberal_moderate" for agent in agents)
-        )
-        self.assertTrue(
-            all(agent.profile["background"].startswith("They volunteer") for agent in agents)
-        )
+    def test_make_profile_generator_only_supports_template(self):
+        self.assertIsInstance(make_profile_generator({"backend": "template"}), TemplateProfileGenerator)
+        with self.assertRaises(ValueError):
+            make_profile_generator({"backend": "openrouter"})
 
     def test_names_are_unique_in_a_run_and_match_ethnicity(self):
         agents = PopulationFactory(random.Random(11)).create(
@@ -578,23 +559,6 @@ class EnvironmentTests(unittest.TestCase):
                     "https://openrouter.ai/api/v1",
                 )
                 self.assertEqual(os.environ["OPENROUTER_APP_NAME"], "Agent Agora")
-
-    def test_openrouter_profile_backend_uses_the_same_environment(self):
-        with patch.dict(
-            os.environ,
-            {
-                "OPENROUTER_MODEL": "openai/test-model",
-                "OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
-            },
-        ):
-            generator = make_profile_generator({"backend": "openrouter"})
-        self.assertIsInstance(generator, PromptedProfileGenerator)
-        self.assertEqual(generator.complete.model, "openai/test-model")
-        self.assertEqual(
-            generator.complete.base_url, "https://openrouter.example/api/v1"
-        )
-        self.assertEqual(generator.complete.api_key_env, "OPENROUTER_API_KEY")
-
 
 class RunnerTests(unittest.TestCase):
     CONFIG = {

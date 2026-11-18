@@ -43,9 +43,7 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
-2. Choose `profile_generation.backend`:
-   - **`template`** — local sampler only; background/voice from templates; no network.
-   - **`openrouter`** — same locked facts, then one LLM call per agent for background, voice, and outlook; needs `.env`. Names stay locked.
+2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): ACS-backed facts, ethnicity-matched names, and template `background` / `personality` / `political_outlook`. No LLM calls in step 1.
 
 Demographics are drawn as **one recoded ACS PUMS adult** (age, education, income, occupation, household, region, urbanicity, ethnicity stay on the same row). Communication traits are independent. Display names are fictional, matched to ethnicity, and unique **inside one run**.
 
@@ -93,17 +91,6 @@ python scripts/analyze_cces_completeness.py \
 
 The report lists the complete-row share, missing counts per required column, and weighted balance checks for gender, partisanship (`pid7`), ideology (`ideo5`), and race (full sample vs complete cases). Rows with refusal/skip codes (7–9, etc.) count as missing.
 
-LLM-enriched profiles (add `.env`, then):
-
-```json
-"profile_generation": {
-  "backend": "openrouter",
-  "temperature": 0.8,
-  "seed": 42001,
-  "correlation_strength": 0.5
-}
-```
-
 ## Run
 
 Fully local discussion + placeholder stance (fast smoke test): copy settings from `configs/example.json` but set `discussion_generation.backend` to `placeholder` and `stance_measurement.backend` to `placeholder` if you want zero OpenRouter/LaBSE.
@@ -126,7 +113,7 @@ Completed runs: `outputs/completed/MMdd_HHmmss_name_seedN/result.json`.
 
 ## OpenRouter
 
-Required when `profile_generation.backend` or `discussion_generation.backend` is `openrouter`.
+Required when `discussion_generation.backend` is `openrouter`.
 
 Copy `.env.example` → `.env`:
 
