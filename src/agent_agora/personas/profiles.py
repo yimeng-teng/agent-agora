@@ -16,7 +16,6 @@ EXPRESSIVENESS = (
     "one concrete example then the point",
     "story-first",
 )
-CONFLICT_STYLES = ("avoids fights", "pushes back once then lets go", "argues the point")
 CERTAINTY = ("often hedges", "states a view then allows doubt", "very sure")
 
 
@@ -36,7 +35,6 @@ class ProfileConstraints:
     household: str
     agreeableness: str
     expressiveness: str
-    conflict_style: str
     certainty: str
     political_group: str
     ideology: str
@@ -53,7 +51,7 @@ class DemographicSampler:
 
     ``correlation_strength`` reweights ACS rows toward group-typical age,
     education, ethnicity, region, and urbanicity. It does not split the
-    within-row demographic joint. Communication traits are sampled independently.
+    within-row demographic joint. Agreeableness, expressiveness, and certainty are sampled independently.
     """
 
     def __init__(
@@ -85,7 +83,6 @@ class DemographicSampler:
             household=adult.household,
             agreeableness=self.rng.choice(AGREEABLENESS),
             expressiveness=self.rng.choice(EXPRESSIVENESS),
-            conflict_style=self.rng.choice(CONFLICT_STYLES),
             certainty=self.rng.choice(CERTAINTY),
             political_group=group.value,
             ideology=group.value.replace("_", " "),
@@ -111,7 +108,7 @@ class TemplateProfileGenerator:
                 ),
                 "personality": (
                     f"{constraints.agreeableness}; prefers {constraints.expressiveness}; "
-                    f"{constraints.conflict_style}; {constraints.certainty}."
+                    f"{constraints.certainty}."
                 ),
                 "political_outlook": (
                     f"Generally identifies with a {constraints.ideology} political outlook."

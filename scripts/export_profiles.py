@@ -22,6 +22,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--issues", nargs="+", default=["immigration"])
     parser.add_argument("--acs-path", type=Path, help="override ACS adults extract")
+    parser.add_argument(
+        "--backend",
+        default="template",
+        choices=["template"],
+        help="profile_generation backend (only template is supported)",
+    )
     return parser.parse_args()
 
 
@@ -40,13 +46,13 @@ def main() -> int:
             "conservative_moderate": 2,
             "conservative_extreme": 2,
         }
-        profile_generation = {
-            "backend": "template",
-            "seed": args.seed,
-            "correlation_strength": 0.5,
-        }
+        profile_generation = {}
         seed = args.seed
         issues = list(args.issues)
+
+    profile_generation.setdefault("backend", args.backend)
+    profile_generation.setdefault("seed", seed)
+    profile_generation.setdefault("correlation_strength", 0.5)
 
     correlation = float(profile_generation.get("correlation_strength", 0.5))
     profile_seed = int(profile_generation.get("seed", seed))

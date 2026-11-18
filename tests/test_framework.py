@@ -56,7 +56,6 @@ class PopulationTests(unittest.TestCase):
                     "household",
                     "agreeableness",
                     "expressiveness",
-                    "conflict_style",
                     "certainty",
                     "political_group",
                 }
