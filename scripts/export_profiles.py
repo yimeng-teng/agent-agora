@@ -12,7 +12,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from agent_agora.personas import PopulationFactory, make_profile_generator
+from agent_agora.personas import PopulationFactory, make_profile_generator, resolve_cces_path
 
 
 def parse_args() -> argparse.Namespace:
@@ -21,7 +21,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output", type=Path, required=True, help="output JSON path")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--issues", nargs="+", default=["immigration"])
-    parser.add_argument("--acs-path", type=Path, help="override ACS adults extract")
+    parser.add_argument(
+        "--cces-path",
+        type=Path,
+        help="CCES complete-case CSV (.csv.gz), default data/ces25_complete.csv.gz",
+    )
     parser.add_argument(
         "--backend",
         default="template",
@@ -56,14 +60,18 @@ def main() -> int:
 
     correlation = float(profile_generation.get("correlation_strength", 0.5))
     profile_seed = int(profile_generation.get("seed", seed))
-    acs_path = str(args.acs_path or profile_generation.get("acs_path") or "") or None
+    cces_path = (
+        str(args.cces_path)
+        if args.cces_path
+        else resolve_cces_path(profile_generation)
+    )
 
     agents = PopulationFactory(
         random.Random(seed),
         profile_rng=random.Random(profile_seed),
         profile_generator=make_profile_generator(profile_generation),
         correlation_strength=correlation,
-        acs_path=acs_path,
+        cces_path=cces_path,
     ).create(population, issues)
 
     payload = [

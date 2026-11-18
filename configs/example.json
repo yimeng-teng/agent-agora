@@ -9,7 +9,7 @@
   },
   "profile_generation": {
     "backend": "template",
-    "correlation_strength": 0.5
+    "cces_path": "data/ces25_complete.csv.gz"
   },
   "issues": [
     "government_assistance",

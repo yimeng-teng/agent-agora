@@ -3,10 +3,11 @@ from __future__ import annotations
 import random
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from ..domain import PoliticalGroup
-from .acs import default_extract_path, load_adults, sample_adult
+from .cces_sampling import default_cces_path, load_pools, sample_respondent
 from .names import UniqueNameAssigner
 
 
@@ -47,40 +48,33 @@ class ProfileGenerator(Protocol):
 
 
 class DemographicSampler:
-    """Draws one ACS PUMS adult record, then assigns a unique run-local name.
-
-    ``correlation_strength`` reweights ACS rows toward group-typical age,
-    education, ethnicity, region, and urbanicity. It does not split the
-    within-row demographic joint. Agreeableness, expressiveness, and certainty are sampled independently.
-    """
+    """Draws one CCES complete-case respondent, then assigns a unique run-local name."""
 
     def __init__(
         self,
         rng: random.Random,
-        correlation_strength: float = 0.5,
-        acs_path: str | None = None,
+        *,
+        cces_path: str | None = None,
     ):
-        if not 0.0 <= correlation_strength <= 1.0:
-            raise ValueError("profile correlation_strength must be between 0 and 1")
         self.rng = rng
-        self.strength = correlation_strength
-        self.adults = load_adults(default_extract_path() if acs_path is None else acs_path)
+        path = Path(cces_path) if cces_path else default_cces_path()
+        self.pools = load_pools(path)
         self.names = UniqueNameAssigner(rng)
 
     def sample(self, group: PoliticalGroup) -> ProfileConstraints:
-        adult = sample_adult(self.rng, self.adults, group, self.strength)
-        display_name = self.names.assign(adult.ethnicity, adult.gender)
+        respondent = sample_respondent(self.rng, self.pools, group)
+        display_name = self.names.assign(respondent.ethnicity, respondent.gender)
         return ProfileConstraints(
             nationality="United States",
-            ethnicity=adult.ethnicity,
-            gender=adult.gender,
-            age=adult.age,
-            income=adult.income,
-            education=adult.education,
-            region=adult.region,
-            urbanicity=adult.urbanicity,
-            occupation=adult.occupation,
-            household=adult.household,
+            ethnicity=respondent.ethnicity,
+            gender=respondent.gender,
+            age=respondent.age,
+            income=respondent.income,
+            education=respondent.education,
+            region=respondent.region,
+            urbanicity=respondent.urbanicity,
+            occupation=respondent.occupation,
+            household=respondent.household,
             agreeableness=self.rng.choice(AGREEABLENESS),
             expressiveness=self.rng.choice(EXPRESSIVENESS),
             certainty=self.rng.choice(CERTAINTY),
@@ -124,3 +118,14 @@ def make_profile_generator(config: Mapping[str, Any] | None) -> ProfileGenerator
     if backend != "template":
         raise ValueError("profile_generation only supports backend 'template'")
     return TemplateProfileGenerator()
+
+
+def resolve_cces_path(config: Mapping[str, Any] | None) -> str | None:
+    settings = dict(config or {})
+    if settings.get("acs_path"):
+        raise ValueError(
+            "profile_generation.acs_path is no longer supported; use cces_path "
+            "(default: data/ces25_complete.csv.gz)."
+        )
+    raw = settings.get("cces_path")
+    return str(raw).strip() or None if raw else None

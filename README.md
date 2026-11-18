@@ -43,27 +43,28 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
-2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): ACS-backed facts, ethnicity-matched names, and template `background` / `personality` / `political_outlook`. No LLM calls in step 1.
+2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): one **CCES complete-case respondent** per agent (weighted by survey `weight`, `ideo5` matched to the political group), plus ethnicity-matched fictional names and template `background` / `personality` / `political_outlook`. No LLM calls in step 1.
 
-Demographics are drawn as **one recoded ACS PUMS adult** (age, education, income, occupation, household, region, urbanicity, ethnicity stay on the same row). Communication traits are independent. Display names are fictional, matched to ethnicity, and unique **inside one run**.
-
-Build or refresh the extract:
+Default pool: `data/ces25_complete.csv.gz` (see `dev/05_ces25_processing.md`). Build or refresh:
 
 ```bash
-# After unzipping 2023 ACS 1-year person/household CSVs locally:
-python scripts/prepare_acs_pums.py --from-dir /path/to/pums_csv
-# Tests/offline stand-in only:
-python scripts/prepare_acs_pums.py --fixture
+PYTHONPATH=src python scripts/analyze_cces_completeness.py \
+  --input data/CES25_Common.tab \
+  --output ../dev/cces25_completeness_report.md \
+  --write-complete data/ces25_complete.csv.gz
 ```
 
 3. Optional tuning:
-   - `correlation_strength` (default `0.5`): reweight ACS rows toward group-typical margins (`0` = ACS weights only).
+   - `profile_generation.cces_path`: override the complete-case file (default `data/ces25_complete.csv.gz`).
    - `profile_generation.seed`: defaults to experiment `seed`; change it to reshuffle demographics without changing discussion scheduling.
-   - `profile_generation.acs_path`: override the packaged extract.
 
-4. Run the experiment; profiles are embedded in the archive (`result.json` / checkpoint), not written as a standalone file first.
+4. Run the experiment; profiles are embedded in the archive (`result.json` / checkpoint). To export agents only:
 
-Minimal offline profile block:
+```bash
+python scripts/export_profiles.py --config configs/pilot_p00.json --output path/to/profiles.json
+```
+
+Minimal profile block:
 
 ```json
 "population": {
@@ -74,22 +75,9 @@ Minimal offline profile block:
 },
 "profile_generation": {
   "backend": "template",
-  "correlation_strength": 0.5
+  "cces_path": "data/ces25_complete.csv.gz"
 }
 ```
-
-### CCES complete-case screening (optional)
-
-After downloading CCES Common Content locally (for example `CCES24_Common_OUTPUT_vv_topost_final.csv` under `data/cces/`, gitignored):
-
-```bash
-python scripts/analyze_cces_completeness.py \
-  --input data/cces/CCES24_Common_OUTPUT_vv_topost_final.csv \
-  --output ../dev/cces_completeness_report.md \
-  --write-complete data/cces/cces24_complete.csv.gz
-```
-
-The report lists the complete-row share, missing counts per required column, and weighted balance checks for gender, partisanship (`pid7`), ideology (`ideo5`), and race (full sample vs complete cases). Rows with refusal/skip codes (7–9, etc.) count as missing.
 
 ## Run
 

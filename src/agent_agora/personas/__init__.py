@@ -6,6 +6,7 @@ from .profiles import (
     ProfileGenerator,
     TemplateProfileGenerator,
     make_profile_generator,
+    resolve_cces_path,
 )
 
 __all__ = [
@@ -16,4 +17,5 @@ __all__ = [
     "ProfileGenerator",
     "TemplateProfileGenerator",
     "make_profile_generator",
+    "resolve_cces_path",
 ]

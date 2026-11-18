@@ -10,7 +10,7 @@ from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer
 from ..memory import InMemoryMemoryService
-from ..personas import PopulationFactory, make_profile_generator
+from ..personas import PopulationFactory, make_profile_generator, resolve_cces_path
 
 
 class ExperimentRunner:
@@ -103,7 +103,7 @@ class ExperimentRunner:
                 profile_rng=profile_rng,
                 profile_generator=profile_generator,
                 correlation_strength=correlation_strength,
-                acs_path=self.profile_generation.get("acs_path") or None,
+                cces_path=resolve_cces_path(self.profile_generation),
             ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
             before = self._measure(agents, model, scorer)

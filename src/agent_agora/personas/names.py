@@ -3,7 +3,7 @@ from __future__ import annotations
 import random
 import string
 
-from .acs import ETHNICITIES
+from .ethnicities import ETHNICITIES
 
 
 _ASIAN_CLUSTERS = (

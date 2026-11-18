@@ -17,15 +17,12 @@ class PopulationFactory:
         profile_rng: random.Random | None = None,
         profile_generator: ProfileGenerator | None = None,
         correlation_strength: float = 0.5,
-        acs_path: str | None = None,
+        cces_path: str | None = None,
     ):
+        del correlation_strength  # retained in configs for backward compatibility; unused
         self.rng = rng
         self.profile_generator = profile_generator or TemplateProfileGenerator()
-        self.demographics = DemographicSampler(
-            profile_rng or rng,
-            correlation_strength,
-            acs_path=acs_path,
-        )
+        self.demographics = DemographicSampler(profile_rng or rng, cces_path=cces_path)
 
     def create(self, counts: Mapping[str, int], issues: list[str]) -> list[Agent]:
         valid_groups = {group.value for group in PoliticalGroup}

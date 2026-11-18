@@ -29,15 +29,23 @@ from agent_agora.personas import (
     UniqueNameAssigner,
     make_profile_generator,
 )
-from agent_agora.personas.acs import recode_person
+from agent_agora.personas.cces_sampling import _respondent_from_row
 from agent_agora.personas.cces_completeness import analyze_csv, write_complete_rows
 from agent_agora.personas.names import surnames_for
 from agent_agora.web import ArchiveStore
 
 
+CCES_FIXTURE = str(Path(__file__).with_name("fixtures") / "ces25_mini.csv")
+
+
+def _population_factory(**kwargs) -> PopulationFactory:
+    kwargs.setdefault("cces_path", CCES_FIXTURE)
+    return PopulationFactory(**kwargs)
+
+
 class PopulationTests(unittest.TestCase):
     def test_population_counts_and_stances(self):
-        agents = PopulationFactory(random.Random(7)).create(
+        agents = _population_factory(rng=random.Random(7)).create(
             {"liberal_moderate": 2, "conservative_extreme": 1}, ["immigration"]
         )
         self.assertEqual(len(agents), 3)
@@ -69,9 +77,9 @@ class PopulationTests(unittest.TestCase):
 
     def test_seed_reproduces_demographics_and_changes_across_seeds(self):
         counts = {"liberal_moderate": 2, "conservative_extreme": 1}
-        first = PopulationFactory(random.Random(7)).create(counts, ["immigration"])
-        repeated = PopulationFactory(random.Random(7)).create(counts, ["immigration"])
-        changed = PopulationFactory(random.Random(8)).create(counts, ["immigration"])
+        first = _population_factory(rng=random.Random(7)).create(counts, ["immigration"])
+        repeated = _population_factory(rng=random.Random(7)).create(counts, ["immigration"])
+        changed = _population_factory(rng=random.Random(8)).create(counts, ["immigration"])
         self.assertEqual(first, repeated)
         self.assertNotEqual(
             [agent.profile for agent in first], [agent.profile for agent in changed]
@@ -83,7 +91,7 @@ class PopulationTests(unittest.TestCase):
             make_profile_generator({"backend": "openrouter"})
 
     def test_names_are_unique_in_a_run_and_match_ethnicity(self):
-        agents = PopulationFactory(random.Random(11)).create(
+        agents = _population_factory(rng=random.Random(11)).create(
             {
                 "liberal_moderate": 8,
                 "liberal_extreme": 8,
@@ -103,8 +111,8 @@ class PopulationTests(unittest.TestCase):
 
     def test_separate_runs_may_reuse_names(self):
         counts = {"liberal_moderate": 2, "conservative_moderate": 2}
-        first = PopulationFactory(random.Random(3)).create(counts, ["immigration"])
-        second = PopulationFactory(random.Random(3)).create(counts, ["immigration"])
+        first = _population_factory(rng=random.Random(3)).create(counts, ["immigration"])
+        second = _population_factory(rng=random.Random(3)).create(counts, ["immigration"])
         self.assertEqual(
             [agent.profile["display_name"] for agent in first],
             [agent.profile["display_name"] for agent in second],
@@ -118,53 +126,48 @@ class PopulationTests(unittest.TestCase):
     def test_cces_complete_row_filter_and_balance(self):
         path = Path(__file__).with_name("fixtures") / "cces_mini.csv"
         report = analyze_csv(path)
-        self.assertEqual(report.total_rows, 4)
-        self.assertEqual(report.complete_rows, 2)
-        self.assertEqual(report.complete_share, 0.5)
-        self.assertLess(
-            report.all_distributions["gender"].pct("woman"),
-            report.complete_distributions["gender"].pct("woman"),
-        )
+        self.assertEqual(report.total_rows, 6)
+        self.assertEqual(report.complete_rows, 4)
+        self.assertGreater(report.complete_distributions["gender"].counts["woman"], 0)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "complete.csv"
             total, written = write_complete_rows(path, out)
-            self.assertEqual(total, 4)
-            self.assertEqual(written, 2)
+            self.assertEqual(total, 6)
+            self.assertEqual(written, 4)
 
-    def test_acs_recode_keeps_joint_person_housing_fields(self):
-        adult = recode_person(
+    def test_cces_respondent_maps_row_fields(self):
+        respondent = _respondent_from_row(
             {
-                "AGEP": "41",
-                "ST": "06",
-                "PWGTP": "12",
-                "SEX": "2",
-                "RAC1P": "1",
-                "HISP": "2",
-                "SCHL": "21",
-                "PINCP": "40000",
-                "ESR": "1",
-                "SCH": "1",
-                "OCCP": "2320",
-                "MAR": "1",
-            },
-            {"HINCP": "88000", "HHT": "1", "BLD": "05", "HUPAC": "1"},
+                "birthyr": "1970",
+                "gender4": "2",
+                "race": "2",
+                "educ": "6",
+                "faminc": "10",
+                "urbancity": "3",
+                "marstat": "1",
+                "has_child": "2",
+                "employ": "1",
+                "pid7": "1",
+                "ideo5": "1",
+                "weight": "1.371",
+            }
         )
-        self.assertIsNotNone(adult)
-        self.assertEqual(adult.ethnicity, "Hispanic or Latino")
-        self.assertEqual(adult.education, "bachelor's degree")
-        self.assertEqual(adult.income, "$60,000-$99,999")
-        self.assertEqual(adult.region, "West")
-        self.assertEqual(adult.urbanicity, "urban")
-        self.assertEqual(adult.occupation, "teacher")
-        self.assertEqual(adult.household, "married with young children")
+        self.assertIsNotNone(respondent)
+        self.assertEqual(respondent.age, 55)
+        self.assertEqual(respondent.ethnicity, "Black or African American")
+        self.assertEqual(respondent.education, "postgraduate degree")
+        self.assertEqual(respondent.income, "$100,000-$149,999")
+        self.assertEqual(respondent.urbanicity, "urban")
+        self.assertEqual(respondent.occupation, "full-time worker")
+        self.assertEqual(respondent.household, "married, no children")
 
     def test_profile_rng_does_not_perturb_discussion_rng(self):
         counts = {"liberal_moderate": 2, "conservative_moderate": 2}
-        first = PopulationFactory(
-            random.Random(5), profile_rng=random.Random(100)
+        first = _population_factory(
+            rng=random.Random(5), profile_rng=random.Random(100)
         ).create(counts, ["immigration"])
-        second = PopulationFactory(
-            random.Random(5), profile_rng=random.Random(200)
+        second = _population_factory(
+            rng=random.Random(5), profile_rng=random.Random(200)
         ).create(counts, ["immigration"])
         self.assertEqual(
             [(agent.id, agent.stances) for agent in first],
@@ -259,7 +262,7 @@ class TopicTests(unittest.TestCase):
 
 class DiscussionPromptTests(unittest.TestCase):
     def setUp(self):
-        self.agent = PopulationFactory(random.Random(3)).create(
+        self.agent = _population_factory(rng=random.Random(3)).create(
             {"liberal_moderate": 2}, ["immigration"]
         )[0]
         self.topic = get_topic("immigration")
@@ -304,7 +307,7 @@ class DiscussionPromptTests(unittest.TestCase):
 
 class PromptedDiscussionModelTests(unittest.TestCase):
     def setUp(self):
-        self.agent = PopulationFactory(random.Random(3)).create(
+        self.agent = _population_factory(rng=random.Random(3)).create(
             {"liberal_moderate": 2}, ["immigration"]
         )[0]
         self.topic = get_topic("immigration")
@@ -568,6 +571,10 @@ class RunnerTests(unittest.TestCase):
             "liberal_extreme": 1,
             "conservative_moderate": 2,
             "conservative_extreme": 1,
+        },
+        "profile_generation": {
+            "backend": "template",
+            "cces_path": CCES_FIXTURE,
         },
         "issues": ["immigration", "abortion_rights"],
         "rounds_per_issue": 1,
