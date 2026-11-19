@@ -14,6 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from agent_agora.domain import TOPICS, Agent, PoliticalGroup, get_topics
+from agent_agora.environment import load_env_file
 from agent_agora.llm import make_discussion_model
 from agent_agora.measurement import make_stance_scorer
 
@@ -84,6 +85,7 @@ def _median(values: list[float]) -> float:
 
 def main() -> int:
     args = parse_args()
+    load_env_file(PROJECT_ROOT / ".env")
     topics = get_topics(list(args.issues))
     payload = json.loads(args.input.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
