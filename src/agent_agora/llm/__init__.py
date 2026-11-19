@@ -1,6 +1,7 @@
 from .base import LanguageModel
 from .discussion import (
     CompletionTokenLimitError,
+    TransientCompletionError,
     CompletionResponse,
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
@@ -22,6 +23,7 @@ __all__ = [
     "PromptedDiscussionModel",
     "CompletionResponse",
     "CompletionTokenLimitError",
+    "TransientCompletionError",
     "OpenAICompatibleChatCompletion",
     "make_discussion_model",
     "GenerationLimits",

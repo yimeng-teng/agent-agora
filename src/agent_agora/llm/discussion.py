@@ -3,7 +3,9 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import logging
 import os
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Mapping
@@ -23,6 +25,8 @@ from .prompts import (
     build_stance_prompt,
 )
 
+LOGGER = logging.getLogger(__name__)
+
 
 @dataclass(frozen=True, slots=True)
 class CompletionResponse:
@@ -34,6 +38,10 @@ class CompletionResponse:
 
 class CompletionTokenLimitError(RuntimeError):
     """Raised when a provider truncates a completion at the requested limit."""
+
+
+class TransientCompletionError(RuntimeError):
+    """Raised when a completion request fails for a retryable network reason."""
 
 
 class DiscussionCompletion(Protocol):
@@ -58,14 +66,18 @@ class PromptedDiscussionModel:
         seed: int = 42,
         model_name: str = "prompted_discussion",
         token_limit_retries: int = 2,
+        retry_backoff_seconds: float = 1.0,
     ):
         if token_limit_retries < 0:
             raise ValueError("token_limit_retries must not be negative")
+        if retry_backoff_seconds < 0:
+            raise ValueError("retry_backoff_seconds must not be negative")
         self.complete = complete
         self.limits = limits
         self.seed = seed
         self.model_name = model_name
         self.token_limit_retries = token_limit_retries
+        self.retry_backoff_seconds = retry_backoff_seconds
         self.system_prompt = build_discussion_system_prompt(limits)
         self._billing_records: list[dict[str, Any]] = []
 
@@ -114,9 +126,18 @@ class PromptedDiscussionModel:
                     seed=(request_seed + attempt) & 0x7FFFFFFF,
                 )
                 break
-            except CompletionTokenLimitError:
+            except (CompletionTokenLimitError, TransientCompletionError) as error:
                 if attempt == self.token_limit_retries:
                     raise
+                delay = self.retry_backoff_seconds * (2 ** attempt)
+                LOGGER.warning(
+                    "completion attempt %d failed (%s); retrying in %.1fs",
+                    attempt + 1,
+                    error,
+                    delay,
+                )
+                if delay:
+                    time.sleep(delay)
         if isinstance(response, CompletionResponse):
             text = response.text.strip()
             self._billing_records.append(
@@ -249,11 +270,18 @@ class OpenAICompatibleChatCompletion:
                 result = json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
-            raise RuntimeError(
-                f"discussion generation request failed ({exc.code}): {detail}"
-            ) from exc
+            message = f"discussion generation request failed ({exc.code}): {detail}"
+            if exc.code in {408, 409, 425, 429} or exc.code >= 500:
+                raise TransientCompletionError(message) from exc
+            raise RuntimeError(message) from exc
         except urllib.error.URLError as exc:
-            raise RuntimeError(f"discussion generation request failed: {exc.reason}") from exc
+            raise TransientCompletionError(
+                f"discussion generation request failed: {exc.reason}"
+            ) from exc
+        except TimeoutError as exc:
+            raise TransientCompletionError(
+                "discussion generation request timed out"
+            ) from exc
 
         try:
             choice = result["choices"][0]
@@ -438,6 +466,7 @@ def make_discussion_model(
         seed=int(settings.get("seed", experiment_seed)),
         model_name=f"{backend}:{model}",
         token_limit_retries=int(settings.get("token_limit_retries", 2)),
+        retry_backoff_seconds=float(settings.get("retry_backoff_seconds", 1.0)),
     )
 
 

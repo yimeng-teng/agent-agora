@@ -14,10 +14,12 @@ from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
 from agent_agora.domain import OpinionOutcome, PoliticalGroup, TOPICS, get_topic
 from agent_agora.llm import (
     CompletionResponse,
+    CompletionTokenLimitError,
     DEFAULT_GENERATION_LIMITS,
     GenerationLimits,
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
+    TransientCompletionError,
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
@@ -533,6 +535,50 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "empty post"):
             model.write_post(self.agent, self.topic, [])
 
+    def test_all_generation_kinds_retry_transient_and_token_limit_failures(self):
+        failures = [
+            TransientCompletionError("timeout"),
+            CompletionTokenLimitError("length"),
+        ]
+        calls = []
+
+        def complete(system, user, *, max_tokens, seed):
+            calls.append(seed)
+            if failures:
+                raise failures.pop(0)
+            return "Complete response."
+
+        model = PromptedDiscussionModel(
+            complete, token_limit_retries=2, retry_backoff_seconds=0
+        )
+        self.assertEqual(
+            model.write_post(self.agent, self.topic, []), "Complete response."
+        )
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(set(calls)), 3)
+
+    def test_retry_is_shared_by_posts_replies_and_stances(self):
+        methods = [
+            lambda model: model.write_post(self.agent, self.topic, []),
+            lambda model: model.write_reply(self.agent, self.topic, "parent", []),
+            lambda model: model.answer_stance_question(self.agent, self.topic),
+        ]
+        for invoke in methods:
+            with self.subTest(invoke=invoke):
+                calls = []
+
+                def complete(system, user, *, max_tokens, seed):
+                    calls.append(seed)
+                    if len(calls) == 1:
+                        raise TransientCompletionError("temporary")
+                    return "Complete response."
+
+                model = PromptedDiscussionModel(
+                    complete, token_limit_retries=1, retry_backoff_seconds=0
+                )
+                self.assertEqual(invoke(model), "Complete response.")
+                self.assertEqual(len(calls), 2)
+
     def test_provider_accounting_is_accumulated(self):
         model = PromptedDiscussionModel(
             lambda system, user, *, max_tokens, seed: CompletionResponse(
@@ -665,6 +711,18 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
             return_value=response,
         ):
             with self.assertRaisesRegex(RuntimeError, "refusing to archive"):
+                completion("system", "user", max_tokens=120, seed=1)
+
+
+    def test_timeout_is_classified_as_transient(self):
+        completion = OpenAICompatibleChatCompletion(
+            model="test-model", api_key_env="TEST_DISCUSSION_KEY"
+        )
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.llm.discussion.urllib.request.urlopen",
+            side_effect=TimeoutError("timed out"),
+        ):
+            with self.assertRaisesRegex(TransientCompletionError, "timed out"):
                 completion("system", "user", max_tokens=120, seed=1)
 
 
