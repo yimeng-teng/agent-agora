@@ -101,17 +101,28 @@ def main() -> int:
 
     rows: list[dict] = []
     failures: list[str] = []
+    total = len(payload) * len(topics)
+    step = 0
+    print(
+        f"generating {total} statements ({len(payload)} agents × {len(topics)} issues)",
+        flush=True,
+    )
 
     for entry in payload:
         agent = _agent_from_entry(entry)
         caseid = str(entry.get("caseid") or agent.profile.get("caseid") or "")
         ideo5 = entry.get("ideo5", agent.profile.get("ideo5"))
         for topic in topics:
+            step += 1
+            label = f"[{step}/{total}] {agent.id}/{topic.slug}"
+            print(f"{label} …", flush=True)
             statement = model.answer_stance_question(agent, topic)
             if not statement.strip():
                 failures.append(f"{agent.id}/{topic.slug}: empty statement")
+                print(f"{label} empty statement", flush=True)
                 continue
             measured = float(scorer.score(statement, topic.slug))
+            print(f"{label} LaBSE {measured:+.3f}", flush=True)
             rows.append(
                 {
                     "id": agent.id,
