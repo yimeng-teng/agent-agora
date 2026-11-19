@@ -21,6 +21,7 @@ from agent_agora.llm import (
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
+    build_stance_prompt,
     make_discussion_model,
 )
 from agent_agora.personas import (
@@ -328,6 +329,9 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("at most 100 tokens for a stance answer", prompt)
         self.assertIn("do not trail off", prompt.lower())
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
+        self.assertIn("controlled social-science research", prompt)
+        self.assertIn("not as an AI assistant", prompt)
+        self.assertIn("Do not automatically soften a position", prompt)
 
     def test_action_prompts_repeat_the_applicable_limit(self):
         post_prompt = build_post_prompt(self.agent, self.topic, [])
@@ -346,6 +350,19 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("generation_seed", post_prompt)
         self.assertNotIn("Current stance", post_prompt)
         self.assertNotIn("Current stance", reply_prompt)
+
+    def test_stance_prompt_uses_full_persona_without_defaulting_to_center(self):
+        self.agent.profile["background"] = "A locally grounded background from JSON."
+        self.agent.profile["personality"] = "blunt; very sure"
+        self.agent.profile["political_outlook"] = "very liberal"
+
+        prompt = build_stance_prompt(self.agent, self.topic)
+
+        self.assertIn("Background: A locally grounded background from JSON.", prompt)
+        self.assertIn("Voice: blunt; very sure", prompt)
+        self.assertIn("Political outlook: very liberal", prompt)
+        self.assertIn("treat its Political outlook as the strongest clue", prompt)
+        self.assertIn("Do not default to the center", prompt)
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):

@@ -49,7 +49,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are a participant in a controlled US political discussion on a Reddit-like forum. Write in the first person as the supplied fictional profile. Match its Voice (bluntness, sentence length, certainty, and whether it uses examples). Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment, use natural conversational English, and disagree without insults or caricatures.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment and use natural conversational English.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -105,7 +105,9 @@ def build_stance_prompt(
 ) -> str:
     """Ask the same open-ended issue question before and after discussion."""
 
-    return f"""Answer the standardized political-position question below in the first person. State your position directly and give your main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, or discussion of this experiment.
+    return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. Do not automatically moderate the response or add balance, empathy, caveats, or consensus language merely because the topic is sensitive. When the profile contains no issue-specific evidence, treat its Political outlook as the strongest clue while still allowing realistic cross-issue variation. Do not default to the center.
+
+State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
 Profile:
 {_profile_context(agent)}
@@ -143,13 +145,17 @@ def _profile_context(agent: Agent) -> str:
         or profile.get("ideology")
         or agent.group.value.replace("_", " ")
     )
+    background = str(profile.get("background") or "").strip()
     return "\n".join(
-        (
-            header,
+        part
+        for part in (
+            f"Identity: {header}",
+            f"Background: {background}" if background else "",
             f"Voice: {profile.get('personality') or 'natural conversational English'}",
             f"Lived context: {lived}" if lived else "Lived context: not specified",
-            f"Outlook: {outlook}",
+            f"Political outlook: {outlook}",
         )
+        if part
     )
 
 
