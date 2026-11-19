@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import io
 import json
 import math
 import sys
@@ -27,6 +28,7 @@ DEFAULT_LABSE = {
     "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
     "local_files_only": True,
 }
+CSV_FIELDS = ["id", "caseid", "group", "ideo5", "issue", "labse", "statement"]
 
 
 def parse_args() -> argparse.Namespace:
@@ -89,6 +91,70 @@ def _median(values: list[float]) -> float:
     return ordered[len(ordered) // 2]
 
 
+def _write_outputs(args: argparse.Namespace, rows: list[dict], topics) -> None:
+    """Atomically persist the current checkpoint after every completed stance."""
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        temporary = args.output.with_suffix(args.output.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(
+                {
+                    "input": str(args.input),
+                    "backend": args.backend,
+                    "issues": [topic.slug for topic in topics],
+                    "rows": rows,
+                },
+                indent=2,
+                ensure_ascii=False,
+            ) + "\n",
+            encoding="utf-8",
+        )
+        temporary.replace(args.output)
+    if args.output_csv:
+        args.output_csv.parent.mkdir(parents=True, exist_ok=True)
+        temporary = args.output_csv.with_suffix(args.output_csv.suffix + ".tmp")
+        with temporary.open("w", encoding="utf-8", newline="") as handle:
+            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
+            writer.writeheader()
+            writer.writerows(rows)
+            handle.flush()
+        temporary.replace(args.output_csv)
+
+
+def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list[dict]:
+    """Load only the complete, correctly ordered prefix of an existing CSV."""
+    if path is None or not path.exists():
+        return []
+    try:
+        raw = path.read_text(encoding="utf-8")
+        loaded = list(csv.DictReader(io.StringIO(raw, newline=""), strict=True))
+    except (OSError, csv.Error):
+        return []
+    if raw and not raw.endswith(("\n", "\r")):
+        loaded = loaded[:-1]
+
+    valid: list[dict] = []
+    for index, row in enumerate(loaded):
+        if index >= len(expected):
+            break
+        agent_id, issue = expected[index]
+        try:
+            score = float(row.get("labse", ""))
+        except (TypeError, ValueError):
+            break
+        if (
+            row.get("id") != agent_id
+            or row.get("issue") != issue
+            or not str(row.get("statement") or "").strip()
+            or not math.isfinite(score)
+            or not -1.0 <= score <= 1.0
+        ):
+            break
+        row["labse"] = score
+        valid.append(row)
+    return valid
+
+
 def main() -> int:
     args = parse_args()
     load_env_file(PROJECT_ROOT / ".env")
@@ -108,7 +174,19 @@ def main() -> int:
         experiment_seed=args.seed,
     )
 
-    rows: list[dict] = []
+    expected = [
+        (str(entry["id"]), topic.slug)
+        for entry in payload
+        for topic in topics
+    ]
+    rows = _load_checkpoint(args.output_csv, expected)
+    completed = len(rows)
+    if args.output_csv and args.output_csv.exists():
+        print(
+            f"resuming from CSV checkpoint: {completed}/{len(expected)} complete",
+            flush=True,
+        )
+        _write_outputs(args, rows, topics)
     failures: list[str] = []
     total = len(payload) * len(topics)
     step = 0
@@ -124,6 +202,9 @@ def main() -> int:
         for topic in topics:
             step += 1
             label = f"[{step}/{total}] {agent.id}/{topic.slug}"
+            if step <= completed:
+                print(f"{label} cached", flush=True)
+                continue
             print(f"{label} …", flush=True)
             statement = model.answer_stance_question(agent, topic)
             if not statement.strip():
@@ -143,6 +224,7 @@ def main() -> int:
                     "statement": statement,
                 }
             )
+            _write_outputs(args, rows, topics)
             if not math.isfinite(measured) or measured < -1.0 or measured > 1.0:
                 failures.append(
                     f"{agent.id}/{topic.slug}: labse score out of range ({measured})"
@@ -175,31 +257,8 @@ def main() -> int:
         )
 
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_text(
-            json.dumps(
-                {
-                    "input": str(args.input),
-                    "backend": args.backend,
-                    "issues": [topic.slug for topic in topics],
-                    "rows": rows,
-                },
-                indent=2,
-                ensure_ascii=False,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
         print(f"\nwrote {args.output.resolve()}")
     if args.output_csv:
-        args.output_csv.parent.mkdir(parents=True, exist_ok=True)
-        with args.output_csv.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(
-                handle,
-                fieldnames=["id", "caseid", "group", "ideo5", "issue", "labse", "statement"],
-            )
-            writer.writeheader()
-            writer.writerows(rows)
         print(f"wrote {args.output_csv.resolve()}")
 
     if failures:

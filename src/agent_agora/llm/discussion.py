@@ -32,6 +32,10 @@ class CompletionResponse:
     accounting: dict[str, Any] = field(default_factory=dict)
 
 
+class CompletionTokenLimitError(RuntimeError):
+    """Raised when a provider truncates a completion at the requested limit."""
+
+
 class DiscussionCompletion(Protocol):
     def __call__(
         self,
@@ -53,11 +57,15 @@ class PromptedDiscussionModel:
         limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
         seed: int = 42,
         model_name: str = "prompted_discussion",
+        token_limit_retries: int = 2,
     ):
+        if token_limit_retries < 0:
+            raise ValueError("token_limit_retries must not be negative")
         self.complete = complete
         self.limits = limits
         self.seed = seed
         self.model_name = model_name
+        self.token_limit_retries = token_limit_retries
         self.system_prompt = build_discussion_system_prompt(limits)
         self._billing_records: list[dict[str, Any]] = []
 
@@ -97,12 +105,18 @@ class PromptedDiscussionModel:
 
     def _complete(self, user_prompt: str, *, max_tokens: int, request_kind: str) -> str:
         request_seed = _stable_seed(self.seed, request_kind, user_prompt)
-        response = self.complete(
-            self.system_prompt,
-            user_prompt,
-            max_tokens=max_tokens,
-            seed=request_seed,
-        )
+        for attempt in range(self.token_limit_retries + 1):
+            try:
+                response = self.complete(
+                    self.system_prompt,
+                    user_prompt,
+                    max_tokens=max_tokens,
+                    seed=(request_seed + attempt) & 0x7FFFFFFF,
+                )
+                break
+            except CompletionTokenLimitError:
+                if attempt == self.token_limit_retries:
+                    raise
         if isinstance(response, CompletionResponse):
             text = response.text.strip()
             self._billing_records.append(
@@ -247,7 +261,7 @@ class OpenAICompatibleChatCompletion:
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("discussion generation response has an invalid shape") from exc
         if choice.get("finish_reason") == "length":
-            raise RuntimeError(
+            raise CompletionTokenLimitError(
                 "discussion generation reached its hard token limit; refusing to archive "
                 "possibly truncated text"
             )
@@ -423,6 +437,7 @@ def make_discussion_model(
         limits=limits,
         seed=int(settings.get("seed", experiment_seed)),
         model_name=f"{backend}:{model}",
+        token_limit_retries=int(settings.get("token_limit_retries", 2)),
     )
 
 
