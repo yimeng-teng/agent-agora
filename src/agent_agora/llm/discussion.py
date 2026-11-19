@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -7,6 +8,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from ..domain import Agent, DiscussionTopic, MemoryRecord
@@ -381,6 +383,20 @@ def make_discussion_model(
         ),
         reflection_max_tokens=int(limit_settings.get("reflection_max_tokens", 180)),
     )
+    if is_openrouter:
+        prices = _openrouter_prices(model, settings.get("pricing_csv"))
+    else:
+        prices = {
+            "input_price_per_million": _optional_price(
+                settings, "input_price_per_million", ""
+            ),
+            "cached_input_price_per_million": _optional_price(
+                settings, "cached_input_price_per_million", ""
+            ),
+            "output_price_per_million": _optional_price(
+                settings, "output_price_per_million", ""
+            ),
+        }
     completion = OpenAICompatibleChatCompletion(
         model=model,
         base_url=base_url,
@@ -398,21 +414,9 @@ def make_discussion_model(
         ),
         extra_headers=extra_headers,
         include_usage=is_openrouter,
-        input_price_per_million=_optional_price(
-            settings,
-            "input_price_per_million",
-            "OPENROUTER_INPUT_PRICE_PER_MILLION" if is_openrouter else "",
-        ),
-        cached_input_price_per_million=_optional_price(
-            settings,
-            "cached_input_price_per_million",
-            "OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION" if is_openrouter else "",
-        ),
-        output_price_per_million=_optional_price(
-            settings,
-            "output_price_per_million",
-            "OPENROUTER_OUTPUT_PRICE_PER_MILLION" if is_openrouter else "",
-        ),
+        input_price_per_million=prices["input_price_per_million"],
+        cached_input_price_per_million=prices["cached_input_price_per_million"],
+        output_price_per_million=prices["output_price_per_million"],
     )
     return PromptedDiscussionModel(
         completion,
@@ -427,6 +431,70 @@ def _stable_seed(base_seed: int, request_kind: str, prompt: str) -> int:
         f"{base_seed}\0{request_kind}\0{prompt}".encode("utf-8")
     ).digest()
     return int.from_bytes(digest[:4], "big") & 0x7FFFFFFF
+
+
+DEFAULT_OPENROUTER_PRICING_PATH = (
+    Path(__file__).resolve().parents[3] / "configs" / "openrouter_model_pricing.csv"
+)
+OPENROUTER_PRICE_COLUMNS = (
+    "input_price_per_million",
+    "cached_input_price_per_million",
+    "output_price_per_million",
+)
+
+
+def _openrouter_prices(
+    model: str, pricing_csv: str | os.PathLike[str] | None
+) -> dict[str, float]:
+    path = Path(pricing_csv) if pricing_csv else DEFAULT_OPENROUTER_PRICING_PATH
+    try:
+        handle = path.open(newline="", encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"cannot read OpenRouter pricing CSV {path}: {error}") from error
+
+    with handle:
+        reader = csv.DictReader(handle)
+        required_columns = {"model", *OPENROUTER_PRICE_COLUMNS}
+        missing_columns = required_columns - set(reader.fieldnames or ())
+        if missing_columns:
+            missing = ", ".join(sorted(missing_columns))
+            raise ValueError(f"OpenRouter pricing CSV {path} is missing columns: {missing}")
+
+        prices_by_model: dict[str, dict[str, float]] = {}
+        for line_number, row in enumerate(reader, start=2):
+            row_model = str(row.get("model") or "").strip()
+            if not row_model:
+                raise ValueError(
+                    f"OpenRouter pricing CSV {path} has an empty model on line {line_number}"
+                )
+            if row_model in prices_by_model:
+                raise ValueError(
+                    f"OpenRouter pricing CSV {path} repeats model {row_model!r}"
+                )
+            prices: dict[str, float] = {}
+            for column in OPENROUTER_PRICE_COLUMNS:
+                raw = str(row.get(column) or "").strip()
+                try:
+                    value = float(raw)
+                except ValueError as error:
+                    raise ValueError(
+                        f"OpenRouter pricing CSV {path} has invalid {column} "
+                        f"for model {row_model!r}: {raw!r}"
+                    ) from error
+                if value < 0:
+                    raise ValueError(
+                        f"OpenRouter pricing CSV {path} has negative {column} "
+                        f"for model {row_model!r}"
+                    )
+                prices[column] = value
+            prices_by_model[row_model] = prices
+
+    if model not in prices_by_model:
+        raise ValueError(
+            f"no OpenRouter pricing configured for model {model!r}; "
+            f"add it to {path}"
+        )
+    return prices_by_model[model]
 
 
 def _optional_price(

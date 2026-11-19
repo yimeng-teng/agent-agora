@@ -45,6 +45,12 @@ def parse_args() -> argparse.Namespace:
         help="statement generator (default: openrouter)",
     )
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        default=0.7,
+        help="LLM sampling temperature (default: 0.7)",
+    )
     parser.add_argument("--output", type=Path, help="write scored statements JSON")
     parser.add_argument("--output-csv", type=Path, help="write scored statements CSV")
     parser.add_argument(
@@ -97,7 +103,10 @@ def main() -> int:
         "local_files_only": not args.allow_download,
     }
     scorer = make_stance_scorer(labse_config, topics)
-    model = make_discussion_model({"backend": args.backend, "seed": args.seed}, experiment_seed=args.seed)
+    model = make_discussion_model(
+        {"backend": args.backend, "seed": args.seed, "temperature": args.temperature},
+        experiment_seed=args.seed,
+    )
 
     rows: list[dict] = []
     failures: list[str] = []

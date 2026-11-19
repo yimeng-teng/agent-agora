@@ -109,14 +109,13 @@ Copy `.env.example` → `.env`:
 OPENROUTER_API_KEY=your-key-here
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
 OPENROUTER_MODEL=openai/gpt-4.1-mini
-OPENROUTER_INPUT_PRICE_PER_MILLION=0.40
-OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION=0.10
-OPENROUTER_OUTPUT_PRICE_PER_MILLION=1.60
 OPENROUTER_SITE_URL=
 OPENROUTER_APP_NAME=Agent Agora
 ```
 
 CLI loads `.env` (shell exports win). `--env-file PATH` for another file. No API keys in JSON.
+
+OpenRouter prices are versioned in `configs/openrouter_model_pricing.csv`. Each model must have input, cached-input, and output prices in USD per million tokens. Selecting an unlisted model, or loading a malformed pricing table, fails before any API request. Add a CSV row before using a new model.
 
 Discussion block (merge into config):
 

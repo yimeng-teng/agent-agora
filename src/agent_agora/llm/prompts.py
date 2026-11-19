@@ -105,7 +105,18 @@ def build_stance_prompt(
 ) -> str:
     """Ask the same open-ended issue question before and after discussion."""
 
-    return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. Do not automatically moderate the response or add balance, empathy, caveats, or consensus language merely because the topic is sensitive. When the profile contains no issue-specific evidence, treat its Political outlook as the strongest clue while still allowing realistic cross-issue variation. Do not default to the center.
+    calibration = _stance_calibration(agent, topic)
+
+    return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. When the profile contains no issue-specific evidence, follow the assigned stance calibration below. Do not default to the center.
+
+Assigned stance calibration:
+{calibration}
+
+Write like an ordinary person speaking or posting casually, not like a survey report, policy memo, campaign platform, or polished assistant response. Vary sentence openings. Do not mechanically begin with "I believe" or "I think," and do not force "For example." Contractions, fragments, repetition, rhetorical questions, frustration, slang, emphatic wording, and categorical claims are allowed when they fit the Voice.
+
+For an extreme calibration, commit to the target policy direction in the first sentence, use unequivocal wording, and defend it without volunteering a compromise, opposing example, or uncertainty. For a moderate calibration, still choose the target direction clearly, but one bounded qualification is allowed. A gentle Voice changes delivery, not the assigned policy position or intensity. Do not add slurs or threats merely to make a response seem extreme.
+
+You may invent a plausible anecdote about family, friends, work, or the local community to make the response sound lived-in, but every invented detail must fit the Profile's age, household, occupation, region, education, income, background, and Voice. Do not contradict known facts, repeatedly rely on the same generic cousin-or-neighbor template, or use an invented anecdote to soften or reverse the assigned calibration. Before answering, silently check that the direction and intensity match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
 
 State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
@@ -113,6 +124,23 @@ Profile:
 {_profile_context(agent)}
 
 Question: {topic.stance_question}"""
+
+
+def _stance_calibration(agent: Agent, topic: DiscussionTopic) -> str:
+    liberal = agent.group.value.startswith("liberal")
+    target = topic.liberal_anchor if liberal else topic.conservative_anchor
+    direction = "liberal" if liberal else "conservative"
+    if agent.group.is_extreme:
+        intensity = (
+            "EXTREME: state the position categorically and forcefully; do not dilute it "
+            "with a centrist compromise, unsolicited exception, or opposing-side concession."
+        )
+    else:
+        intensity = (
+            "MODERATE: clearly favor this direction, while allowing at most one narrow "
+            "qualification; do not become neutral or switch sides."
+        )
+    return f"Direction: {direction}\nPolicy target: {target}\nIntensity: {intensity}"
 
 
 def _profile_context(agent: Agent) -> str:

@@ -11,7 +11,7 @@ from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.environment import load_env_file
 from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
-from agent_agora.domain import OpinionOutcome, TOPICS, get_topic
+from agent_agora.domain import OpinionOutcome, PoliticalGroup, TOPICS, get_topic
 from agent_agora.llm import (
     CompletionResponse,
     DEFAULT_GENERATION_LIMITS,
@@ -361,8 +361,28 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Background: A locally grounded background from JSON.", prompt)
         self.assertIn("Voice: blunt; very sure", prompt)
         self.assertIn("Political outlook: very liberal", prompt)
-        self.assertIn("treat its Political outlook as the strongest clue", prompt)
+        self.assertIn("Assigned stance calibration:", prompt)
+        self.assertIn("Direction: liberal", prompt)
+        self.assertIn(f"Policy target: {self.topic.liberal_anchor}", prompt)
+        self.assertIn("Intensity: MODERATE", prompt)
         self.assertIn("Do not default to the center", prompt)
+        self.assertIn("not like a survey report", prompt)
+        self.assertIn('Do not mechanically begin with "I believe"', prompt)
+        self.assertIn("You may invent a plausible anecdote", prompt)
+        self.assertIn("every invented detail must fit the Profile", prompt)
+
+    def test_stance_prompt_calibrates_extreme_group_to_issue_anchor(self):
+        self.agent.group = PoliticalGroup.CONSERVATIVE_EXTREME
+
+        prompt = build_stance_prompt(self.agent, get_topic("immigration"))
+
+        self.assertIn("Direction: conservative", prompt)
+        self.assertIn(
+            "Policy target: The United States should admit fewer legal immigrants.",
+            prompt,
+        )
+        self.assertIn("Intensity: EXTREME", prompt)
+        self.assertIn("commit to the target policy direction in the first sentence", prompt)
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):
@@ -437,20 +457,17 @@ class PromptedDiscussionModelTests(unittest.TestCase):
 
     def test_openrouter_factory_reads_endpoint_model_and_headers_from_environment(self):
         environment = {
-            "OPENROUTER_MODEL": "anthropic/claude-test",
+            "OPENROUTER_MODEL": "openai/gpt-4.1-mini",
             "OPENROUTER_BASE_URL": "https://openrouter.example/api/v1",
             "OPENROUTER_SITE_URL": "https://example.test",
             "OPENROUTER_APP_NAME": "Agent Agora Test",
-            "OPENROUTER_INPUT_PRICE_PER_MILLION": "0.40",
-            "OPENROUTER_CACHED_INPUT_PRICE_PER_MILLION": "0.10",
-            "OPENROUTER_OUTPUT_PRICE_PER_MILLION": "1.60",
         }
         with patch.dict(os.environ, environment):
             model = make_discussion_model(
                 {"backend": "openrouter"}, experiment_seed=12
             )
         self.assertIsInstance(model, PromptedDiscussionModel)
-        self.assertEqual(model.complete.model, "anthropic/claude-test")
+        self.assertEqual(model.complete.model, "openai/gpt-4.1-mini")
         self.assertEqual(
             model.complete.base_url, "https://openrouter.example/api/v1"
         )
@@ -469,6 +486,45 @@ class PromptedDiscussionModelTests(unittest.TestCase):
                 "X-Title": "Agent Agora Test",
             },
         )
+
+    def test_openrouter_factory_reads_kimi_prices_from_csv(self):
+        model = make_discussion_model(
+            {
+                "backend": "openrouter",
+                "model": "moonshotai/kimi-k2.5",
+                "base_url": "https://openrouter.example/api/v1",
+            },
+            experiment_seed=12,
+        )
+        self.assertEqual(model.complete.input_price_per_million, 0.45)
+        self.assertEqual(model.complete.cached_input_price_per_million, 0.07)
+        self.assertEqual(model.complete.output_price_per_million, 2.25)
+
+    def test_openrouter_factory_reads_kimi_k2_prices_from_csv(self):
+        model = make_discussion_model(
+            {
+                "backend": "openrouter",
+                "model": "moonshotai/kimi-k2",
+                "base_url": "https://openrouter.example/api/v1",
+            },
+            experiment_seed=12,
+        )
+        self.assertEqual(model.complete.input_price_per_million, 0.57)
+        self.assertEqual(model.complete.cached_input_price_per_million, 0.57)
+        self.assertEqual(model.complete.output_price_per_million, 2.30)
+
+    def test_openrouter_factory_rejects_unpriced_model(self):
+        with self.assertRaisesRegex(
+            ValueError, "no OpenRouter pricing configured for model 'vendor/new-model'"
+        ):
+            make_discussion_model(
+                {
+                    "backend": "openrouter",
+                    "model": "vendor/new-model",
+                    "base_url": "https://openrouter.example/api/v1",
+                },
+                experiment_seed=12,
+            )
 
     def test_empty_model_output_is_rejected(self):
         model = PromptedDiscussionModel(
