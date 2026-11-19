@@ -11,7 +11,7 @@ class DeterministicLanguageModel:
     ) -> str:
         return (
             f"Topic: {topic.discussion_prompt} "
-            f"I hold {self._position(agent.stances[topic.slug])}."
+            f"I hold {self._position(agent.stance_for(topic.slug))}."
         )
 
     def write_reply(
@@ -24,11 +24,11 @@ class DeterministicLanguageModel:
         recalled = " I considered earlier discussion." if memories else ""
         return (
             f"I read your point about {topic.label.lower()}. "
-            f"I hold {self._position(agent.stances[topic.slug])}.{recalled}"
+            f"I hold {self._position(agent.stance_for(topic.slug))}.{recalled}"
         )
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
-        score = agent.stances[topic.slug]
+        score = agent.stance_for(topic.slug)
         return (
             f"Question: {topic.stance_question} "
             f"I hold {self._position(score)} [stance={score:.6f}]"

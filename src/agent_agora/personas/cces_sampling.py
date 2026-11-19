@@ -3,12 +3,12 @@ from __future__ import annotations
 import csv
 import gzip
 import random
-from collections.abc import Mapping
+from collections.abc import Mapping, MutableMapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..domain import PoliticalGroup
-from .cces_completeness import parse_numeric
+from .cces_completeness import CASEID_COLUMN, normalize_caseid, parse_numeric, parse_required
 
 SURVEY_YEAR = 2025
 
@@ -21,11 +21,21 @@ GROUP_IDEO5: dict[PoliticalGroup, int] = {
 
 IDEO5_BY_GROUP = {ideo: group for group, ideo in GROUP_IDEO5.items()}
 
+IDEO5_LABELS: dict[int, str] = {
+    1: "very liberal",
+    2: "liberal",
+    3: "moderate",
+    4: "conservative",
+    5: "very conservative",
+}
+
 _WEIGHT_KEYS = ("weight", "weight_vv", "censusweight", "commonweightvv", "commonweight")
 
 
 @dataclass(frozen=True, slots=True)
 class CcesRespondent:
+    caseid: str
+    ideo5: int
     weight: float
     age: int
     gender: str
@@ -37,9 +47,12 @@ class CcesRespondent:
     occupation: str
     household: str
 
+    @property
+    def ideo5_label(self) -> str:
+        return IDEO5_LABELS[self.ideo5]
+
 
 def default_cces_path() -> Path:
-    # agent-agora/data/ces25_complete.csv.gz (project root = parents[3] from this file)
     return Path(__file__).resolve().parents[3] / "data" / "ces25_complete.csv.gz"
 
 
@@ -56,14 +69,11 @@ def load_pools(path: Path | None = None) -> dict[PoliticalGroup, tuple[CcesRespo
     buckets: dict[PoliticalGroup, list[CcesRespondent]] = {group: [] for group in GROUP_IDEO5}
     with opener(extract, "rt", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
-        for row in reader:
-            person = _respondent_from_row(row)
+        for index, row in enumerate(reader):
+            person = _respondent_from_row(row, index)
             if person is None:
                 continue
-            ideo = parse_numeric(row.get("ideo5"))
-            if ideo is None:
-                continue
-            group = IDEO5_BY_GROUP.get(ideo)
+            group = IDEO5_BY_GROUP.get(person.ideo5)
             if group is None:
                 continue
             buckets[group].append(person)
@@ -76,37 +86,46 @@ def load_pools(path: Path | None = None) -> dict[PoliticalGroup, tuple[CcesRespo
 
 def sample_respondent(
     rng: random.Random,
-    pools: Mapping[PoliticalGroup, tuple[CcesRespondent, ...]],
+    remaining: MutableMapping[PoliticalGroup, list[CcesRespondent]],
     group: PoliticalGroup,
 ) -> CcesRespondent:
-    pool = pools[group]
+    pool = remaining[group]
+    if not pool:
+        raise ValueError(
+            f"CCES pool exhausted for {group.value} (sampling is without replacement)"
+        )
     weights = [max(1e-6, person.weight) for person in pool]
-    return rng.choices(list(pool), weights=weights, k=1)[0]
+    index = rng.choices(range(len(pool)), weights=weights, k=1)[0]
+    return pool.pop(index)
 
 
-def _respondent_from_row(row: Mapping[str, str]) -> CcesRespondent | None:
-    birthyr = parse_numeric(row.get("birthyr"))
-    if birthyr is None or birthyr < 1920 or birthyr > 2007:
+def _respondent_from_row(row: Mapping[str, str], index: int = 0) -> CcesRespondent | None:
+    birthyr = parse_required("birthyr", row.get("birthyr"))
+    if birthyr is None:
         return None
     age = SURVEY_YEAR - birthyr
     if age < 18:
         return None
+    ideo5 = parse_required("ideo5", row.get("ideo5"))
+    if ideo5 is None:
+        return None
     weight = _row_weight(row)
     if weight <= 0:
         return None
-    gender = _gender(parse_numeric(row.get("gender4")))
-    ethnicity = _ethnicity(parse_numeric(row.get("race")))
     education = _education(parse_numeric(row.get("educ")))
     if education is None:
         return None
     income = _income(parse_numeric(row.get("faminc")))
     if income is None:
         return None
+    caseid = normalize_caseid(row.get(CASEID_COLUMN), index)
     return CcesRespondent(
+        caseid=caseid,
+        ideo5=ideo5,
         weight=weight,
         age=age,
-        gender=gender,
-        ethnicity=ethnicity,
+        gender=_gender(parse_numeric(row.get("gender4"))),
+        ethnicity=_ethnicity(parse_numeric(row.get("race"))),
         education=education,
         income=income,
         region="U.S. (CCES national sample)",
@@ -170,7 +189,6 @@ def _education(educ: int | None) -> str | None:
 def _income(faminc: int | None) -> str | None:
     if faminc is None or faminc <= 0:
         return None
-    # CCES 2024/25 family income brackets (approximate dollar mapping).
     brackets = (
         (2, "under $30,000"),
         (4, "$30,000-$59,999"),

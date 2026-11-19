@@ -45,13 +45,12 @@ class PopulationFactory:
         if sum(normalized_counts.values()) < 2:
             raise ValueError("an experiment requires at least two agents")
 
+        del issues  # issues are answered later by LLM; profiles carry no latent scores
         agents: list[Agent] = []
         for group in PoliticalGroup:
             count = normalized_counts[group.value]
             for index in range(count):
                 agent_id = f"{group.value}_{index + 1:03d}"
-                jitter = self.rng.uniform(-0.04, 0.04)
-                base = _clip(group.initial_stance + jitter)
                 constraints = self.demographics.sample(group)
                 agents.append(
                     Agent(
@@ -59,13 +58,9 @@ class PopulationFactory:
                         username=agent_id,
                         group=group,
                         profile=self.profile_generator.generate(constraints),
-                        stances={issue: base for issue in issues},
+                        stances={},
                     )
                 )
         self.rng.shuffle(agents)
         return agents
-
-
-def _clip(value: float) -> float:
-    return max(-1.0, min(1.0, value))
 

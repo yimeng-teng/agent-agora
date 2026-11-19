@@ -40,6 +40,12 @@ class Agent:
     profile: dict[str, Any]
     stances: dict[str, float]
 
+    def stance_for(self, issue: str) -> float:
+        """Discussion-only numeric stance. Empty until a run fills it."""
+        if issue not in self.stances:
+            self.stances[issue] = self.group.initial_stance
+        return self.stances[issue]
+
 
 @dataclass(slots=True)
 class MemoryRecord:

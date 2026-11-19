@@ -1,0 +1,23 @@
+{
+  "name": "pilot_p00_balanced",
+  "seed": 42,
+  "population": {
+    "liberal_moderate": 2,
+    "liberal_extreme": 2,
+    "conservative_moderate": 2,
+    "conservative_extreme": 2
+  },
+  "profile_generation": {
+    "backend": "template",
+    "seed": 42,
+    "cces_path": "data/ces25_complete.csv.gz"
+  },
+  "issues": [
+    "government_assistance",
+    "business_regulation",
+    "religion_and_government",
+    "abortion_rights",
+    "immigration",
+    "same_sex_marriage"
+  ]
+}

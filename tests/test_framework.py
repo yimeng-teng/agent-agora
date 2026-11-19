@@ -30,7 +30,11 @@ from agent_agora.personas import (
     make_profile_generator,
 )
 from agent_agora.personas.cces_sampling import _respondent_from_row
-from agent_agora.personas.cces_completeness import analyze_csv, write_complete_rows
+from agent_agora.personas.cces_completeness import (
+    analyze_csv,
+    parse_required,
+    write_complete_rows,
+)
 from agent_agora.personas.names import surnames_for
 from agent_agora.web import ArchiveStore
 
@@ -49,8 +53,11 @@ class PopulationTests(unittest.TestCase):
             {"liberal_moderate": 2, "conservative_extreme": 1}, ["immigration"]
         )
         self.assertEqual(len(agents), 3)
-        self.assertTrue(all(-1 <= agent.stances["immigration"] <= 1 for agent in agents))
+        self.assertTrue(all(agent.stances == {} for agent in agents))
+        caseids = [agent.profile["caseid"] for agent in agents]
+        self.assertEqual(len(caseids), len(set(caseids)))
         self.assertTrue(all(agent.profile["nationality"] == "United States" for agent in agents))
+        self.assertTrue(all("ideo5" in agent.profile for agent in agents))
         self.assertTrue(
             all(
                 {
@@ -127,17 +134,25 @@ class PopulationTests(unittest.TestCase):
         path = Path(__file__).with_name("fixtures") / "cces_mini.csv"
         report = analyze_csv(path)
         self.assertEqual(report.total_rows, 6)
-        self.assertEqual(report.complete_rows, 4)
+        self.assertEqual(report.complete_rows, 5)
         self.assertGreater(report.complete_distributions["gender"].counts["woman"], 0)
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "complete.csv"
             total, written = write_complete_rows(path, out)
             self.assertEqual(total, 6)
-            self.assertEqual(written, 4)
+            self.assertEqual(written, 5)
+
+    def test_pid7_strong_republican_and_retired_are_valid(self):
+        self.assertEqual(parse_required("pid7", "7"), 7)
+        self.assertIsNone(parse_required("pid7", "8"))
+        self.assertIsNone(parse_required("ideo5", "6"))
+        self.assertEqual(parse_required("employ", "7"), 7)
+        self.assertEqual(parse_required("faminc", "8"), 8)
 
     def test_cces_respondent_maps_row_fields(self):
         respondent = _respondent_from_row(
             {
+                "caseid": "12345",
                 "birthyr": "1970",
                 "gender4": "2",
                 "race": "2",
@@ -153,6 +168,26 @@ class PopulationTests(unittest.TestCase):
             }
         )
         self.assertIsNotNone(respondent)
+        self.assertEqual(respondent.caseid, "12345")
+        scientific = _respondent_from_row(
+            {
+                "caseid": "2.538947838E9",
+                "birthyr": "1970",
+                "gender4": "2",
+                "race": "2",
+                "educ": "6",
+                "faminc": "10",
+                "urbancity": "3",
+                "marstat": "1",
+                "has_child": "2",
+                "employ": "1",
+                "pid7": "1",
+                "ideo5": "1",
+                "weight": "1.0",
+            }
+        )
+        self.assertEqual(scientific.caseid, "2538947838")
+        self.assertEqual(respondent.ideo5, 1)
         self.assertEqual(respondent.age, 55)
         self.assertEqual(respondent.ethnicity, "Black or African American")
         self.assertEqual(respondent.education, "postgraduate degree")
@@ -176,6 +211,22 @@ class PopulationTests(unittest.TestCase):
         self.assertNotEqual(
             [agent.profile for agent in first], [agent.profile for agent in second]
         )
+
+    def test_sampling_is_without_replacement_and_exhausts(self):
+        agents = _population_factory(rng=random.Random(1)).create(
+            {
+                "liberal_moderate": 2,
+                "liberal_extreme": 2,
+                "conservative_moderate": 2,
+                "conservative_extreme": 2,
+            },
+            ["immigration"],
+        )
+        self.assertEqual(len({agent.profile["caseid"] for agent in agents}), 8)
+        with self.assertRaisesRegex(ValueError, "without replacement"):
+            _population_factory(rng=random.Random(1)).create(
+                {"liberal_moderate": 99}, ["immigration"]
+            )
 
 
 class MeasurementTests(unittest.TestCase):
@@ -293,6 +344,8 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("Voice:", post_prompt)
         self.assertNotIn("generation_seed", post_prompt)
+        self.assertNotIn("Current stance", post_prompt)
+        self.assertNotIn("Current stance", reply_prompt)
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):
@@ -350,6 +403,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         call = self.calls[0]
         self.assertIn(self.topic.stance_question, call["user"])
         self.assertIn("without a numeric score", call["user"])
+        self.assertNotIn("Current stance", call["user"])
         self.assertEqual(call["max_tokens"], 140)
 
     def test_factory_builds_prompted_openai_compatible_model(self):

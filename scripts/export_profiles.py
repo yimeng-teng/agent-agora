@@ -77,9 +77,10 @@ def main() -> int:
     payload = [
         {
             "id": agent.id,
+            "caseid": agent.profile.get("caseid"),
             "group": agent.group.value,
+            "ideo5": agent.profile.get("ideo5"),
             "profile": agent.profile,
-            "stances": agent.stances,
         }
         for agent in agents
     ]

@@ -17,7 +17,7 @@ class DeterministicOpinionUpdater:
     """Pilot rule standing in for memory-conditioned LLM opinion revision."""
 
     def update(self, agent: Agent, issue: str, encountered_stance: float) -> float:
-        current = agent.stances[issue]
+        current = agent.stance_for(issue)
         distance = abs(encountered_stance - current)
         susceptibility = 0.05 if agent.group.is_extreme else 0.12
         direction = encountered_stance - current
@@ -67,7 +67,7 @@ class DiscussionEngine:
             author_id=author.id,
             issue=issue,
             text=root_text,
-            stance=author.stances[issue],
+            stance=author.stance_for(issue),
         )
         thread = Thread(id=thread_id, issue=issue, root=root)
         self._remember(author, root, "authored_post")
@@ -85,7 +85,7 @@ class DiscussionEngine:
                 author_id=agent.id,
                 issue=issue,
                 text=self.model.write_reply(agent, topic, parent.text, memories),
-                stance=agent.stances[issue],
+                stance=agent.stance_for(issue),
                 parent_id=parent.id,
             )
             thread.add(reply)

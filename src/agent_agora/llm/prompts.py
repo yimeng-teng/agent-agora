@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 from ..domain import Agent, DiscussionTopic, MemoryRecord
@@ -139,13 +138,17 @@ def _profile_context(agent: Agent) -> str:
         )
         if part
     )
+    outlook = (
+        profile.get("political_outlook")
+        or profile.get("ideology")
+        or agent.group.value.replace("_", " ")
+    )
     return "\n".join(
         (
             header,
             f"Voice: {profile.get('personality') or 'natural conversational English'}",
             f"Lived context: {lived}" if lived else "Lived context: not specified",
-            f"Outlook: {profile.get('political_outlook') or profile.get('ideology') or agent.group.value}",
-            f"Current stance: {json.dumps(agent.stances, ensure_ascii=False, sort_keys=True)}",
+            f"Outlook: {outlook}",
         )
     )
 

@@ -37,8 +37,26 @@ WEIGHT_COLUMN_CANDIDATES = (
     "commonweight",
 )
 
-# Treat blank and standard refusal / not-in-universe codes as missing.
-INVALID_NUMERIC = frozenset({-9, -8, -7, 7, 8, 9, 97, 98, 99})
+CASEID_COLUMN = "caseid"
+
+# Shared refusal / skip codes. Do not put 7–9 here: pid7=7 is Strong Republican,
+# employ=7 is retired, faminc=8–9 are valid income brackets.
+INVALID_NUMERIC = frozenset({-9, -8, -7, 97, 98, 99})
+
+# Complete-case validity by CES item. ideo5=6 and pid7=8 are "not sure".
+REQUIRED_VALID: dict[str, frozenset[int]] = {
+    "birthyr": frozenset(range(1920, 2008)),
+    "gender4": frozenset({1, 2, 3, 4}),
+    "race": frozenset(range(1, 9)),
+    "educ": frozenset(range(1, 7)),
+    "faminc": frozenset(range(1, 17)),
+    "urbancity": frozenset({1, 2, 3, 4, 5}),
+    "marstat": frozenset({1, 2, 3, 4, 5, 6}),
+    "has_child": frozenset({1, 2}),
+    "employ": frozenset(range(1, 9)),
+    "pid7": frozenset({1, 2, 3, 4, 5, 6, 7}),
+    "ideo5": frozenset({1, 2, 3, 4, 5}),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,12 +126,38 @@ def parse_numeric(raw: str | None) -> int | None:
     return value
 
 
+def normalize_caseid(raw: str | None, index: int = 0) -> str:
+    text = str(raw or "").strip()
+    if not text:
+        return f"row_{index}"
+    try:
+        value = float(text)
+        if value.is_integer():
+            return str(int(value))
+    except ValueError:
+        pass
+    return text
+
+
+def parse_required(column: str, raw: str | None) -> int | None:
+    value = parse_numeric(raw)
+    if value is None:
+        return None
+    allowed = REQUIRED_VALID.get(column)
+    if allowed is not None and value not in allowed:
+        return None
+    return value
+
+
 def is_complete_row(
     row: Mapping[str, str],
     resolved: Mapping[str, str],
     required: tuple[str, ...] = CCES_REQUIRED_COLUMNS,
 ) -> bool:
-    return all(parse_numeric(row.get(resolved[column])) is not None for column in required)
+    return all(
+        parse_required(column, row.get(resolved[column])) is not None
+        for column in required
+    )
 
 
 def detect_delimiter(path: Path) -> str:
@@ -208,19 +252,24 @@ def write_complete_rows(
         headers = list(reader.fieldnames)
         resolved = resolve_required_columns(headers, required)
         weight_column = find_weight_column(headers)
-        out_fields = list(required)
+        include_caseid = CASEID_COLUMN in headers
+        out_fields = ([CASEID_COLUMN] if include_caseid else []) + list(required)
         if weight_column:
             out_fields.append("weight")
         with opener(destination, mode, encoding="utf-8", newline="") as out_handle:
             writer = csv.DictWriter(out_handle, fieldnames=out_fields, extrasaction="ignore")
             writer.writeheader()
-            for row in reader:
+            for index, row in enumerate(reader):
                 total += 1
                 if not is_complete_row(row, resolved, required):
                     continue
                 payload = {
                     logical: row.get(physical, "") for logical, physical in resolved.items()
                 }
+                if include_caseid:
+                    payload[CASEID_COLUMN] = normalize_caseid(
+                        row.get(CASEID_COLUMN), index
+                    )
                 if weight_column:
                     payload["weight"] = row.get(weight_column, "")
                 writer.writerow(payload)
@@ -259,7 +308,7 @@ def analyze_csv(
                 except ValueError:
                     weight = 0.0
             for column in required:
-                if parse_numeric(row.get(resolved[column])) is None:
+                if parse_required(column, row.get(resolved[column])) is None:
                     missing_by_column[column] += 1
             row_complete = is_complete_row(row, resolved, required)
             if row_complete:

@@ -43,7 +43,7 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
-2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): one **CCES complete-case respondent** per agent (weighted by survey `weight`, `ideo5` matched to the political group), plus ethnicity-matched fictional names and template `background` / `personality` / `political_outlook`. No LLM calls in step 1.
+2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): one **CCES complete-case respondent** per agent (weighted by survey `weight`, **without replacement**, `ideo5` matched to the political group, `caseid` retained). Names and `personality` are filled locally. Step 1 does **not** assign numeric issue stances; those come from later LLM answers + LaBSE.
 
 Default pool: `data/ces25_complete.csv.gz` (see `dev/05_ces25_processing.md`). Build or refresh:
 
