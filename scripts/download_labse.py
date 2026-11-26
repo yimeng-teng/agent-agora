@@ -29,6 +29,11 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="verify an existing cache without making any network requests",
     )
+    parser.add_argument(
+        "--device",
+        default="cuda",
+        help="device for the verification encode (default: cuda)",
+    )
     return parser.parse_args()
 
 
@@ -52,7 +57,7 @@ def main() -> int:
 
     model = SentenceTransformer(
         MODEL_ID,
-        device="cpu",
+        device=args.device,
         cache_folder=str(cache_dir),
         revision=MODEL_REVISION,
         local_files_only=args.local_files_only,

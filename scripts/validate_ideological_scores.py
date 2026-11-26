@@ -344,7 +344,7 @@ def load_anchors(args, issues):
         {
             "backend": "labse",
             "model": "sentence-transformers/LaBSE",
-            "device": "cpu",
+            "device": args.device,
             "cache_dir": str((PROJECT_ROOT / "models" / "sentence-transformers").resolve()),
             "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
             "local_files_only": not args.allow_download,
@@ -451,6 +451,7 @@ def main():
     p.add_argument("--anchor-file", type=Path, default=DEFAULT_ANCHOR_FILE)
     p.add_argument("--anchor-sha256", default=DEFAULT_ANCHOR_SHA256)
     p.add_argument("--skip-anchors", action="store_true")
+    p.add_argument("--device", default="cuda", help="LaBSE device for anchors (default: cuda)")
     p.add_argument("--allow-download", action="store_true")
     p.add_argument("--min-agents", type=int, default=MIN_FORMAL_AGENTS)
     args = p.parse_args()

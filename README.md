@@ -164,7 +164,7 @@ the raw cosine (`labse_raw`) and this calibrated score (`labse`).
   "model": "sentence-transformers/LaBSE",
   "anchor_file": "configs/ideological_anchors.json",
   "anchor_sha256": "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18",
-  "device": "cpu",
+  "device": "cuda",
   "cache_dir": "models/sentence-transformers",
   "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
   "local_files_only": true

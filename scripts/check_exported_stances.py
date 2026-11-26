@@ -25,7 +25,7 @@ DEFAULT_ANCHOR_SHA256 = "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b
 DEFAULT_LABSE = {
     "backend": "labse",
     "model": "sentence-transformers/LaBSE",
-    "device": "cpu",
+    "device": "cuda",
     "cache_dir": str(DEFAULT_CACHE_DIR),
     "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
     "local_files_only": True,
@@ -78,6 +78,11 @@ def parse_args() -> argparse.Namespace:
         "--anchor-sha256",
         default=DEFAULT_ANCHOR_SHA256,
         help="required SHA-256 of the frozen anchor JSON",
+    )
+    parser.add_argument(
+        "--device",
+        default=DEFAULT_LABSE["device"],
+        help="LaBSE device (default: cuda)",
     )
     parser.add_argument(
         "--labse-cache-dir",
@@ -168,6 +173,7 @@ def main() -> int:
 
     labse_config = {
         **DEFAULT_LABSE,
+        "device": args.device,
         "cache_dir": str(args.labse_cache_dir.expanduser().resolve()),
         "anchor_file": str(args.anchor_file.expanduser().resolve()),
         "anchor_sha256": args.anchor_sha256,
