@@ -139,16 +139,41 @@ Discussion block (merge into config):
 
 ## Stance (steps 2 and 4)
 
+Generate the multi-pair ideological anchors once, then review the resulting JSON and
+keep it frozen for every run:
+
+```bash
+python scripts/generate_ideological_anchors.py \
+  --output configs/ideological_anchors.json \
+  --pairs-per-issue 10 \
+  --model openai/gpt-4.1-mini
+```
+
+The generator checkpoints after each issue, refuses to overwrite an existing file,
+and prints the completed file's SHA-256. Use `--resume` after an interrupted matching
+run. Use `--force` only when intentionally creating a replacement measurement scale.
+The scorer rejects partial files and averages all matched pair differences for each
+issue before projecting statements onto the resulting axis. Each issue is then
+centered and scaled so the mean liberal-anchor projection is `-1` and the mean
+conservative-anchor projection is `+1`. `check_exported_stances.py` writes both
+the raw cosine (`labse_raw`) and this calibrated score (`labse`).
+
 ```json
 "stance_measurement": {
   "backend": "labse",
   "model": "sentence-transformers/LaBSE",
+  "anchor_file": "configs/ideological_anchors.json",
+  "anchor_sha256": "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18",
   "device": "cpu",
   "cache_dir": "models/sentence-transformers",
   "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
   "local_files_only": true
 }
 ```
+
+Keeping this digest in experiment configs makes a changed anchor file fail fast instead
+of silently changing the measurement scale. Regenerate or edit the anchors only as a
+new measurement version, then review them and update the pinned digest deliberately.
 
 Tests / offline discussion: `"backend": "placeholder"`. Reference: [Chen et al. (2024)](https://doi.org/10.3389/fdata.2024.1330392).
 

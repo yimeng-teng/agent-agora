@@ -269,7 +269,7 @@ class MeasurementTests(unittest.TestCase):
             embedder=embedder,
         )
 
-        scores = scorer.score_many(
+        scored = scorer.score_many_with_raw(
             [
                 ("liberal answer", "issue"),
                 ("conservative answer", "issue"),
@@ -277,12 +277,37 @@ class MeasurementTests(unittest.TestCase):
             ]
         )
 
-        self.assertAlmostEqual(scores[0], -1.0)
-        self.assertAlmostEqual(scores[1], 1.0)
-        self.assertAlmostEqual(scores[2], 0.0)
+        self.assertAlmostEqual(scored[0][0], -1.0)
+        self.assertAlmostEqual(scored[1][0], 1.0)
+        self.assertAlmostEqual(scored[2][0], 0.0)
+        self.assertTrue(all(-1.0 <= calibrated <= 1.0 for _, calibrated in scored))
         self.assertEqual(len(embedder.calls), 2)
         self.assertEqual(len(embedder.calls[0][0]), 4)
         self.assertEqual(len(embedder.calls[1][0]), 3)
+
+    def test_labse_scorer_centers_and_scales_each_issue_from_anchor_projections(self):
+        embedder = self.FakeEmbedder(
+            {
+                "liberal": [1.0, 1.0],
+                "conservative": [-1.0, 2.0],
+            }
+        )
+        scorer = LaBSEStanceScorer(
+            {"issue": [("liberal", "conservative")]},
+            embedder=embedder,
+        )
+
+        (raw_left, cal_left), (raw_right, cal_right) = scorer.score_many_with_raw(
+            [("liberal", "issue"), ("conservative", "issue")]
+        )
+
+        self.assertNotAlmostEqual(raw_left + raw_right, 0.0)
+        self.assertAlmostEqual(cal_left, -1.0)
+        self.assertAlmostEqual(cal_right, 1.0)
+        self.assertAlmostEqual(
+            scorer.calibrate_raw((raw_left + raw_right) / 2.0, "issue"),
+            0.0,
+        )
 
     def test_labse_scorer_rejects_unknown_issue(self):
         scorer = LaBSEStanceScorer(
@@ -291,6 +316,74 @@ class MeasurementTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "no ideological axis"):
             scorer.score("answer", "unknown")
+
+    def test_labse_scorer_loads_and_fingerprints_frozen_anchor_file(self):
+        payload = {
+            "schema_version": 1,
+            "complete": True,
+            "issues": {
+                "immigration": {
+                    "pairs": [
+                        {"liberal": "left one", "conservative": "right one"},
+                        {"liberal": "left two", "conservative": "right two"},
+                    ]
+                }
+            },
+        }
+        embedder = self.FakeEmbedder(
+            {
+                "left one": [2.0, 0.0],
+                "right one": [0.0, 2.0],
+                "left two": [1.0, 1.0],
+                "right two": [-1.0, 1.0],
+                "answer": [-2.0, 1.0],
+            }
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "anchors.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            scorer = LaBSEStanceScorer.from_anchor_file(
+                path,
+                [get_topic("immigration")],
+                embedder=embedder,
+            )
+
+            self.assertAlmostEqual(
+                scorer.score_many_with_raw([("answer", "immigration")])[0][0],
+                1.0,
+            )
+            self.assertEqual(len(scorer.anchor_pairs["immigration"]), 2)
+            self.assertIn(":anchors=", scorer.name)
+            self.assertEqual(scorer.anchor_source, str(path.resolve()))
+            self.assertEqual(len(scorer.anchor_sha256), 64)
+
+            with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+                LaBSEStanceScorer.from_anchor_file(
+                    path,
+                    [get_topic("immigration")],
+                    expected_sha256="0" * 64,
+                    embedder=embedder,
+                )
+
+    def test_labse_scorer_rejects_partial_anchor_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "anchors.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "schema_version": 1,
+                        "complete": False,
+                        "issues": {"immigration": {"pairs": []}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                LaBSEStanceScorer.from_anchor_file(
+                    path,
+                    [get_topic("immigration")],
+                    embedder=self.FakeEmbedder({}),
+                )
 
 
 class TopicTests(unittest.TestCase):

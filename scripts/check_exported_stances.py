@@ -20,6 +20,8 @@ from agent_agora.llm import make_discussion_model
 from agent_agora.measurement import make_stance_scorer
 
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
+DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
+DEFAULT_ANCHOR_SHA256 = "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18"
 DEFAULT_LABSE = {
     "backend": "labse",
     "model": "sentence-transformers/LaBSE",
@@ -27,8 +29,19 @@ DEFAULT_LABSE = {
     "cache_dir": str(DEFAULT_CACHE_DIR),
     "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
     "local_files_only": True,
+    "anchor_file": str(DEFAULT_ANCHOR_FILE),
+    "anchor_sha256": DEFAULT_ANCHOR_SHA256,
 }
-CSV_FIELDS = ["id", "caseid", "group", "ideo5", "issue", "labse", "statement"]
+CSV_FIELDS = [
+    "id",
+    "caseid",
+    "group",
+    "ideo5",
+    "issue",
+    "labse_raw",
+    "labse",
+    "statement",
+]
 
 
 def parse_args() -> argparse.Namespace:
@@ -55,6 +68,17 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, help="write scored statements JSON")
     parser.add_argument("--output-csv", type=Path, help="write scored statements CSV")
+    parser.add_argument(
+        "--anchor-file",
+        type=Path,
+        default=DEFAULT_ANCHOR_FILE,
+        help="frozen ideological anchor JSON",
+    )
+    parser.add_argument(
+        "--anchor-sha256",
+        default=DEFAULT_ANCHOR_SHA256,
+        help="required SHA-256 of the frozen anchor JSON",
+    )
     parser.add_argument(
         "--labse-cache-dir",
         type=Path,
@@ -139,18 +163,19 @@ def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list
             break
         agent_id, issue = expected[index]
         try:
-            score = float(row.get("labse", ""))
+            raw_field = row.get("labse_raw")
+            raw = float(raw_field if raw_field not in (None, "") else row.get("labse"))
         except (TypeError, ValueError):
             break
         if (
             row.get("id") != agent_id
             or row.get("issue") != issue
             or not str(row.get("statement") or "").strip()
-            or not math.isfinite(score)
-            or not -1.0 <= score <= 1.0
+            or not math.isfinite(raw)
+            or not -1.0 <= raw <= 1.0
         ):
             break
-        row["labse"] = score
+        row["labse_raw"] = raw
         valid.append(row)
     return valid
 
@@ -166,6 +191,8 @@ def main() -> int:
     labse_config = {
         **DEFAULT_LABSE,
         "cache_dir": str(args.labse_cache_dir.expanduser().resolve()),
+        "anchor_file": str(args.anchor_file.expanduser().resolve()),
+        "anchor_sha256": args.anchor_sha256,
         "local_files_only": not args.allow_download,
     }
     scorer = make_stance_scorer(labse_config, topics)
@@ -180,6 +207,8 @@ def main() -> int:
         for topic in topics
     ]
     rows = _load_checkpoint(args.output_csv, expected)
+    for row in rows:
+        row["labse"] = scorer.calibrate_raw(float(row["labse_raw"]), row["issue"])
     completed = len(rows)
     if args.output_csv and args.output_csv.exists():
         print(
@@ -211,8 +240,11 @@ def main() -> int:
                 failures.append(f"{agent.id}/{topic.slug}: empty statement")
                 print(f"{label} empty statement", flush=True)
                 continue
-            measured = float(scorer.score(statement, topic.slug))
-            print(f"{label} LaBSE {measured:+.3f}", flush=True)
+            raw, measured = scorer.score_many_with_raw([(statement, topic.slug)])[0]
+            print(
+                f"{label} LaBSE raw {raw:+.3f}  calibrated {measured:+.3f}",
+                flush=True,
+            )
             rows.append(
                 {
                     "id": agent.id,
@@ -220,15 +252,17 @@ def main() -> int:
                     "group": agent.group.value,
                     "ideo5": ideo5,
                     "issue": topic.slug,
+                    "labse_raw": raw,
                     "labse": measured,
                     "statement": statement,
                 }
             )
             _write_outputs(args, rows, topics)
-            if not math.isfinite(measured) or measured < -1.0 or measured > 1.0:
-                failures.append(
-                    f"{agent.id}/{topic.slug}: labse score out of range ({measured})"
-                )
+            for name, value in (("labse_raw", raw), ("labse", measured)):
+                if not math.isfinite(value) or value < -1.0 or value > 1.0:
+                    failures.append(
+                        f"{agent.id}/{topic.slug}: {name} out of range ({value})"
+                    )
 
     if args.require_group_median:
         for group in PoliticalGroup:
@@ -247,13 +281,15 @@ def main() -> int:
     print(f"backend: {args.backend}  scorer: {scorer.name}  rows: {len(rows)}")
     print()
     print(
-        f"{'id':<24} {'caseid':<12} {'group':<22} {'ideo5':>5} {'issue':<24} {'labse':>8}"
+        f"{'id':<24} {'caseid':<12} {'group':<22} {'ideo5':>5} {'issue':<24} "
+        f"{'raw':>8} {'labse':>8}"
     )
-    print("-" * 104)
+    print("-" * 114)
     for row in rows:
         print(
             f"{row['id']:<24} {str(row['caseid']):<12} {row['group']:<22} "
-            f"{str(row['ideo5']):>5} {row['issue']:<24} {row['labse']:>+8.3f}"
+            f"{str(row['ideo5']):>5} {row['issue']:<24} "
+            f"{row['labse_raw']:>+8.3f} {row['labse']:>+8.3f}"
         )
 
     if args.output:
@@ -268,8 +304,8 @@ def main() -> int:
         return 1
 
     print(
-        "\nOK — scores in [-1, 1]. Compare LaBSE signs to ideo5/group by hand; "
-        "this script does not use synthetic latent scores."
+        "\nOK — raw and calibrated scores in [-1, 1]. Compare calibrated LaBSE "
+        "signs to ideo5/group by hand; this script does not use synthetic latent scores."
     )
     return 0
 
