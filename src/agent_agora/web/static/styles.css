@@ -83,6 +83,7 @@ button { cursor: pointer; }
 .run-item-meta { color: var(--muted); font-size: 12px; }
 .mini-status { display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--green); }
 .mini-status.paused { background: var(--amber); }
+.mini-status.running { background: var(--blue); }
 
 .main-content { min-width: 0; padding: 34px clamp(24px, 5vw, 72px) 64px; overflow-y: auto; }
 .empty-state { max-width: 480px; margin: 16vh auto 0; text-align: center; color: var(--muted); }
@@ -96,6 +97,7 @@ button { cursor: pointer; }
 .status-line { display: flex; align-items: center; gap: 10px; }
 .status-badge { padding: 4px 9px; border-radius: 999px; color: #16563e; background: #dcefe7; font-size: 12px; font-weight: 700; text-transform: uppercase; }
 .status-badge.paused { color: #754d10; background: #f4e7ca; }
+.status-badge.running { color: #1d5685; background: #dcecf8; }
 .archive-time, .run-meta { color: var(--muted); font-size: 13px; }
 
 .summary-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 24px 0 32px; }

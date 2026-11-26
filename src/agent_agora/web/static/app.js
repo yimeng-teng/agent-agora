@@ -1,3 +1,5 @@
+const POLL_MS = 2000;
+
 const state = {
   runs: [],
   selectedId: null,
@@ -5,6 +7,7 @@ const state = {
   statusFilter: "all",
   query: "",
   topic: null,
+  pollTimer: null,
 };
 
 const elements = {
@@ -24,20 +27,45 @@ const elements = {
   stance: document.querySelector("#show-stance"),
 };
 
-async function loadRuns() {
-  elements.runList.textContent = "Loading archives…";
+async function loadRuns({ silent = false } = {}) {
+  if (!silent) elements.runList.textContent = "Loading archives…";
   try {
     const response = await fetch("/api/runs", { cache: "no-store" });
     if (!response.ok) throw new Error(`Archive request failed (${response.status})`);
     state.runs = (await response.json()).runs;
+    followSelectedRun();
     renderRunList();
+    const selected = state.runs.find((run) => run.id === state.selectedId);
+    const unchanged =
+      selected &&
+      state.selectedRun &&
+      selected.status !== "running" &&
+      state.selectedRun.status !== "running" &&
+      selected.status === state.selectedRun.status &&
+      selected.archived_at === (state.selectedRun.archive?.archived_at ?? null);
+    if (state.selectedId && !unchanged) await refreshSelectedRun();
   } catch (error) {
+    if (silent) return;
     elements.runList.textContent = "";
     const message = document.createElement("p");
     message.className = "error";
     message.textContent = error.message;
     elements.runList.append(message);
   }
+}
+
+function followSelectedRun() {
+  if (!state.selectedId) return;
+  if (state.runs.some((run) => run.id === state.selectedId)) return;
+  const previous = state.selectedRun?.experiment;
+  if (!previous) {
+    state.selectedId = null;
+    return;
+  }
+  const match = state.runs.find(
+    (run) => run.experiment_name === previous.name && run.seed === previous.seed
+  );
+  state.selectedId = match ? match.id : null;
 }
 
 function renderRunList() {
@@ -68,28 +96,51 @@ function renderRunList() {
     meta.className = "run-item-meta";
     const dot = document.createElement("span");
     dot.className = `mini-status ${run.status}`;
-    meta.append(dot, `${run.status} · seed ${run.seed} · ${run.thread_count} threads`);
+    const progress = run.progress;
+    const turns =
+      progress && Number.isFinite(progress.completed_rounds)
+        ? ` · ${progress.completed_rounds}/${progress.total_rounds} turns`
+        : ` · ${run.thread_count} threads`;
+    meta.append(dot, `${run.status} · seed ${run.seed}${turns}`);
     button.append(title, meta);
     elements.runList.append(button);
   });
 }
 
-async function selectRun(run) {
+async function selectRun(run, { keepTopic = false } = {}) {
   state.selectedId = run.id;
   renderRunList();
   elements.empty.classList.add("hidden");
   elements.view.classList.remove("hidden");
-  elements.title.textContent = "Loading…";
-  elements.threads.textContent = "";
-  const response = await fetch(`/api/runs/${encodeURIComponent(run.status)}/${encodeURIComponent(run.archive_name)}`);
+  if (!keepTopic) {
+    elements.title.textContent = "Loading…";
+    elements.threads.textContent = "";
+  }
+  const response = await fetch(
+    `/api/runs/${encodeURIComponent(run.status)}/${encodeURIComponent(run.archive_name)}`,
+    { cache: "no-store" }
+  );
   if (!response.ok) {
     elements.title.textContent = "Could not load archive";
     return;
   }
   state.selectedRun = await response.json();
   const topics = normalizedTopics(state.selectedRun);
-  state.topic = topics[0]?.slug ?? null;
+  if (!keepTopic || !topics.some((topic) => topic.slug === state.topic)) {
+    state.topic = topics[0]?.slug ?? null;
+  }
   renderSelectedRun();
+}
+
+async function refreshSelectedRun() {
+  const run = state.runs.find((item) => item.id === state.selectedId);
+  if (!run) {
+    elements.view.classList.add("hidden");
+    elements.empty.classList.remove("hidden");
+    state.selectedRun = null;
+    return;
+  }
+  await selectRun(run, { keepTopic: true });
 }
 
 function normalizedTopics(run) {
@@ -117,7 +168,12 @@ function renderSelectedRun() {
     [run.agents?.length ?? 0, "Agents"],
     [run.threads?.length ?? 0, "Threads"],
     [run.summary?.memory_count ?? run.memories?.length ?? 0, "Memories"],
-    [progress ? `${progress.completed_rounds}/${progress.total_rounds}` : topics.length, progress ? "Rounds complete" : "Topics"],
+    [
+      progress
+        ? `${progress.completed_rounds}/${progress.total_rounds}`
+        : topics.length,
+      progress ? "Turns complete" : "Topics",
+    ],
   ];
   elements.summary.textContent = "";
   metrics.forEach(([value, label]) => {
@@ -247,7 +303,8 @@ document.querySelectorAll(".filter").forEach((button) => {
     renderRunList();
   });
 });
-elements.refresh.addEventListener("click", loadRuns);
+elements.refresh.addEventListener("click", () => loadRuns());
 elements.stance.addEventListener("change", () => state.selectedRun && renderSelectedRun());
 
 loadRuns();
+state.pollTimer = setInterval(() => loadRuns({ silent: true }), POLL_MS);

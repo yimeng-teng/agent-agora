@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..domain import Agent, Comment, DiscussionTopic, MemoryRecord, Thread
 from ..llm import LanguageModel
@@ -34,6 +35,7 @@ class DiscussionEngine:
     memory: MemoryService
     updater: OpinionUpdater
     rng: random.Random
+    on_event: Callable[[str, dict[str, Any]], None] | None = None
 
     def run_issue(
         self,
@@ -71,6 +73,10 @@ class DiscussionEngine:
         )
         thread = Thread(id=thread_id, issue=issue, root=root)
         self._remember(author, root, "authored_post")
+        self._notify(
+            "post",
+            {"agent_id": author.id, "issue": issue, "thread_id": thread_id, "thread": thread},
+        )
         available = [agent for agent in agents if agent.id != author.id]
         respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
         parent = root
@@ -90,9 +96,24 @@ class DiscussionEngine:
             )
             thread.add(reply)
             self._remember(agent, reply, "authored_reply")
-            self.memory.reflect_if_needed(agent, issue)
+            self._notify(
+                "reply",
+                {
+                    "agent_id": agent.id,
+                    "issue": issue,
+                    "thread_id": thread_id,
+                    "reply_index": len(thread.comments),
+                    "thread": thread,
+                },
+            )
+            if self.memory.reflect_if_needed(agent, issue) is not None:
+                self._notify("reflection", {"agent_id": agent.id, "issue": issue})
             parent = reply
         return thread
+
+    def _notify(self, kind: str, payload: dict[str, Any]) -> None:
+        if self.on_event is not None:
+            self.on_event(kind, payload)
 
     def _remember(self, agent: Agent, comment: Comment, kind: str) -> None:
         self.memory.add(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import uuid
 from copy import deepcopy
 from datetime import datetime
@@ -37,6 +38,34 @@ class ArchiveManager:
         self._write_json(directory / "checkpoint.json", wrapper)
         self._write_json(directory / "manifest.json", wrapper["archive"])
         return directory
+
+    def live_directory(self, config: dict[str, Any]) -> Path:
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", str(config.get("name", "simulation"))).strip("_")
+        seed = int(config.get("seed", 42))
+        return self.output_root / "running" / f"{name or 'simulation'}_seed{seed}"
+
+    def save_live(
+        self,
+        config: dict[str, Any],
+        state: dict[str, Any],
+        simulation_id: str,
+        resumed_from: str | None = None,
+    ) -> Path:
+        directory = self.live_directory(config)
+        directory.mkdir(parents=True, exist_ok=True)
+        self._write_json(directory / "config.json", config)
+        wrapper = {
+            "archive": self._metadata("running", simulation_id, resumed_from),
+            "state": deepcopy(state),
+        }
+        self._write_json(directory / "checkpoint.json", wrapper)
+        self._write_json(directory / "manifest.json", wrapper["archive"])
+        return directory
+
+    def clear_live(self, config: dict[str, Any]) -> None:
+        directory = self.live_directory(config)
+        if directory.is_dir():
+            shutil.rmtree(directory)
 
     def save_completed(
         self,

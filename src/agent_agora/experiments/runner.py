@@ -87,9 +87,33 @@ class ExperimentRunner:
         checkpoint: dict[str, Any] | None = None,
         should_pause: Callable[[], bool] | None = None,
         pause_after_rounds: int | None = None,
+        on_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, Any]:
         if pause_after_rounds is not None and pause_after_rounds < 1:
             raise ValueError("pause_after_rounds must be positive")
+
+        total_rounds = len(self.issues) * self.rounds_per_issue
+
+        def emit(
+            phase: str,
+            message: str,
+            *,
+            completed_rounds: int,
+            snapshot: dict[str, Any] | None = None,
+            **extra: Any,
+        ) -> None:
+            if on_progress is None:
+                return
+            payload: dict[str, Any] = {
+                "phase": phase,
+                "message": message,
+                "completed_rounds": completed_rounds,
+                "total_rounds": total_rounds,
+                **extra,
+            }
+            if snapshot is not None:
+                payload["snapshot"] = snapshot
+            on_progress(payload)
 
         model = make_discussion_model(
             self.discussion_generation, experiment_seed=self.seed
@@ -111,11 +135,59 @@ class ExperimentRunner:
                 cces_path=resolve_cces_path(self.profile_generation),
             ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
-            before = self._measure(agents, model, scorer, "before")
             all_threads: list[Thread] = []
             next_issue_index = 0
             next_round_index = 0
             completed_rounds = 0
+            emit(
+                "setup",
+                f"{len(agents)} agents",
+                completed_rounds=0,
+                snapshot=self._make_checkpoint(
+                    model=model,
+                    rng=rng,
+                    agents=agents,
+                    memory=memory,
+                    before={},
+                    threads=all_threads,
+                    next_issue_index=0,
+                    next_round_index=0,
+                    completed_rounds=0,
+                    status="running",
+                    phase="setup",
+                ),
+            )
+            before = self._measure(
+                agents,
+                model,
+                scorer,
+                "before",
+                on_item=lambda item: emit(
+                    "before",
+                    "LaBSE scoring"
+                    if item.get("scoring")
+                    else f"stance {item['done']}/{item['total']}"
+                    + (
+                        f" {item['agent_id']} {item['issue']}"
+                        if item.get("agent_id")
+                        else ""
+                    ),
+                    completed_rounds=0,
+                    snapshot=self._make_checkpoint(
+                        model=model,
+                        rng=rng,
+                        agents=agents,
+                        memory=memory,
+                        before={},
+                        threads=all_threads,
+                        next_issue_index=0,
+                        next_round_index=0,
+                        completed_rounds=0,
+                        status="running",
+                        phase="before",
+                    ),
+                ),
+            )
         else:
             self._validate_checkpoint(checkpoint)
             rng = random.Random()
@@ -131,14 +203,71 @@ class ExperimentRunner:
             restore_billing = getattr(model, "restore_billing", None)
             if callable(restore_billing):
                 restore_billing(checkpoint.get("billing"))
+            emit(
+                "discussion",
+                f"resume {completed_rounds}/{total_rounds} turns",
+                completed_rounds=completed_rounds,
+                snapshot=self._make_checkpoint(
+                    model=model,
+                    rng=rng,
+                    agents=agents,
+                    memory=memory,
+                    before=before,
+                    threads=all_threads,
+                    next_issue_index=next_issue_index,
+                    next_round_index=next_round_index,
+                    completed_rounds=completed_rounds,
+                    status="running",
+                    phase="discussion",
+                ),
+            )
 
-        engine = DiscussionEngine(model, memory, DeterministicOpinionUpdater(), rng)
+        def on_discussion_event(kind: str, payload: dict[str, Any]) -> None:
+            agent_id = payload.get("agent_id", "")
+            issue = payload.get("issue", "")
+            if kind == "post":
+                message = f"post {agent_id} {issue}"
+            elif kind == "reply":
+                message = f"reply {payload.get('reply_index')} {agent_id} {issue}"
+            else:
+                message = f"{kind} {agent_id} {issue}"
+            current = payload.get("thread")
+            live_threads = list(all_threads)
+            if current is not None:
+                live_threads.append(current)
+            emit(
+                "discussion",
+                message,
+                completed_rounds=completed_rounds,
+                snapshot=self._make_checkpoint(
+                    model=model,
+                    rng=rng,
+                    agents=agents,
+                    memory=memory,
+                    before=before,
+                    threads=live_threads,
+                    next_issue_index=issue_index,
+                    next_round_index=round_index,
+                    completed_rounds=completed_rounds,
+                    status="running",
+                    phase="discussion",
+                ),
+            )
+
+        engine = DiscussionEngine(
+            model, memory, DeterministicOpinionUpdater(), rng, on_event=on_discussion_event
+        )
         rounds_this_invocation = 0
         for issue_index in range(next_issue_index, len(self.issues)):
             topic = self.topics[issue_index]
             issue = topic.slug
             first_round = next_round_index if issue_index == next_issue_index else 0
             for round_index in range(first_round, self.rounds_per_issue):
+                emit(
+                    "discussion",
+                    f"{issue} turn {completed_rounds + 1}/{total_rounds}",
+                    completed_rounds=completed_rounds,
+                )
                 all_threads.append(
                     engine.run_round(agents, topic, round_index, self.replies_per_round)
                 )
@@ -149,6 +278,24 @@ class ExperimentRunner:
                 if following_round >= self.rounds_per_issue:
                     following_issue += 1
                     following_round = 0
+                emit(
+                    "discussion",
+                    f"{issue} turn {completed_rounds}/{total_rounds} done",
+                    completed_rounds=completed_rounds,
+                    snapshot=self._make_checkpoint(
+                        model=model,
+                        rng=rng,
+                        agents=agents,
+                        memory=memory,
+                        before=before,
+                        threads=all_threads,
+                        next_issue_index=following_issue,
+                        next_round_index=following_round,
+                        completed_rounds=completed_rounds,
+                        status="running",
+                        phase="discussion",
+                    ),
+                )
                 pause_requested = should_pause is not None and should_pause()
                 pause_limit_reached = (
                     pause_after_rounds is not None
@@ -167,7 +314,37 @@ class ExperimentRunner:
                         completed_rounds=completed_rounds,
                     )
 
-        after = self._measure(agents, model, scorer, "after")
+        after = self._measure(
+            agents,
+            model,
+            scorer,
+            "after",
+            on_item=lambda item: emit(
+                "after",
+                "LaBSE scoring"
+                if item.get("scoring")
+                else f"stance {item['done']}/{item['total']}"
+                + (
+                    f" {item['agent_id']} {item['issue']}"
+                    if item.get("agent_id")
+                    else ""
+                ),
+                completed_rounds=completed_rounds,
+                snapshot=self._make_checkpoint(
+                    model=model,
+                    rng=rng,
+                    agents=agents,
+                    memory=memory,
+                    before=before,
+                    threads=all_threads,
+                    next_issue_index=len(self.issues),
+                    next_round_index=0,
+                    completed_rounds=completed_rounds,
+                    status="running",
+                    phase="after",
+                ),
+            ),
+        )
 
         measurements = []
         for agent in agents:
@@ -287,9 +464,11 @@ class ExperimentRunner:
         next_issue_index: int,
         next_round_index: int,
         completed_rounds: int,
+        status: str = "paused",
+        phase: str | None = None,
     ) -> dict[str, Any]:
         return {
-            "status": "paused",
+            "status": status,
             "checkpoint_version": 2,
             "runner_config": self.to_config(),
             "progress": {
@@ -297,6 +476,7 @@ class ExperimentRunner:
                 "next_round_index": next_round_index,
                 "completed_rounds": completed_rounds,
                 "total_rounds": len(self.issues) * self.rounds_per_issue,
+                "phase": phase or status,
             },
             "rng_state": rng.getstate(),
             "agents": [
@@ -330,7 +510,12 @@ class ExperimentRunner:
             raise ValueError("checkpoint configuration does not match the runner")
 
     def _measure(
-        self, agents, model, scorer, phase: str
+        self,
+        agents,
+        model,
+        scorer,
+        phase: str,
+        on_item: Callable[[dict[str, Any]], None] | None = None,
     ) -> dict[str, dict[str, dict[str, Any]]]:
         statement_model = (
             model
@@ -343,6 +528,7 @@ class ExperimentRunner:
             statement_model,
             scorer,
             checkpoint_csv=self._stance_checkpoint_path(phase),
+            on_progress=on_item,
         )
 
     def _stance_checkpoint_path(self, phase: str) -> Path | None:

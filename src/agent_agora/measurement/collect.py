@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +17,7 @@ def measure_agent_stances(
     scorer: Any,
     *,
     checkpoint_csv: Path | None = None,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Generate stance statements (resumable) then batch-score them."""
     expected = [(agent.id, topic.slug) for agent in agents for topic in topics]
@@ -34,6 +35,8 @@ def measure_agent_stances(
     ]
     if checkpoint_csv is not None and checkpoint_csv.exists():
         write_csv_atomic(checkpoint_csv, STATEMENT_FIELDS, rows)
+    if on_progress is not None and rows:
+        on_progress({"done": len(rows), "total": len(expected), "cached": True})
 
     for agent in agents:
         for topic in topics:
@@ -45,6 +48,18 @@ def measure_agent_stances(
             rows.append({"id": agent.id, "issue": topic.slug, "statement": statement})
             if checkpoint_csv is not None:
                 write_csv_atomic(checkpoint_csv, STATEMENT_FIELDS, rows)
+            if on_progress is not None:
+                on_progress(
+                    {
+                        "done": len(rows),
+                        "total": len(expected),
+                        "agent_id": agent.id,
+                        "issue": topic.slug,
+                    }
+                )
+
+    if on_progress is not None:
+        on_progress({"done": len(expected), "total": len(expected), "scoring": True})
 
     pending = [
         (agent.id, topic.slug, statements[(agent.id, topic.slug)])

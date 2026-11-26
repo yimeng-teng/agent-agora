@@ -24,7 +24,7 @@ class ArchiveStore:
 
     def list_runs(self) -> list[dict[str, Any]]:
         runs: list[dict[str, Any]] = []
-        for status in ("completed", "paused"):
+        for status in ("running", "paused", "completed"):
             parent = self.output_root / status
             if not parent.is_dir():
                 continue
@@ -56,7 +56,7 @@ class ArchiveStore:
         ]
         return {
             "schema_version": 2,
-            "status": "paused",
+            "status": status,
             "archive": manifest,
             "experiment": {**runner_config, "topics": topics},
             "agents": state.get("agents", []),
@@ -108,7 +108,7 @@ class ArchiveStore:
         }
 
     def _archive_directory(self, status: str, archive_name: str) -> Path:
-        if status not in {"completed", "paused"}:
+        if status not in {"completed", "paused", "running"}:
             raise FileNotFoundError("unknown archive status")
         if not archive_name or Path(archive_name).name != archive_name:
             raise FileNotFoundError("invalid archive name")
