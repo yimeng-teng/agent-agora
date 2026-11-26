@@ -133,6 +133,7 @@ class ExperimentRunner:
                 profile_generator=profile_generator,
                 correlation_strength=correlation_strength,
                 cces_path=resolve_cces_path(self.profile_generation),
+                generation_seed_base=self.seed,
             ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
             all_threads: list[Thread] = []

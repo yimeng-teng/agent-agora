@@ -4,6 +4,7 @@ import random
 import re
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -86,6 +87,17 @@ class PopulationTests(unittest.TestCase):
         self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
         personalities = {agent.profile["personality"] for agent in agents}
         self.assertGreaterEqual(len(personalities), 2)
+
+    def test_each_agent_gets_a_unique_generation_seed_by_id(self):
+        agents = _population_factory(
+            rng=random.Random(7), generation_seed_base=42
+        ).create(
+            {"liberal_moderate": 2, "conservative_extreme": 1}, ["immigration"]
+        )
+        ordered = sorted(agents, key=lambda agent: agent.id)
+        seeds = [agent.profile["generation_seed"] for agent in ordered]
+        self.assertEqual(seeds, [42, 43, 44])
+        self.assertEqual(len(set(seeds)), len(agents))
 
     def test_seed_reproduces_demographics_and_changes_across_seeds(self):
         counts = {"liberal_moderate": 2, "conservative_extreme": 1}
@@ -585,6 +597,16 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertIn(self.topic.discussion_prompt, call["user"])
         self.assertEqual(call["max_tokens"], 180)
         self.assertIsInstance(call["seed"], int)
+
+    def test_completion_seed_follows_the_agent_generation_seed(self):
+        other = replace(self.agent, profile=dict(self.agent.profile))
+        self.agent.profile["generation_seed"] = 10
+        other.profile["generation_seed"] = 11
+        self.model.write_post(self.agent, self.topic, [])
+        self.model.write_post(other, self.topic, [])
+        self.model.write_post(self.agent, self.topic, [])
+        self.assertNotEqual(self.calls[0]["seed"], self.calls[1]["seed"])
+        self.assertEqual(self.calls[0]["seed"], self.calls[2]["seed"])
 
     def test_reply_uses_parent_comment_and_reply_budget(self):
         parent = "Legal immigration should respond to local service capacity."

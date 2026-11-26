@@ -72,6 +72,7 @@ def main() -> int:
         profile_generator=make_profile_generator(profile_generation),
         correlation_strength=correlation,
         cces_path=cces_path,
+        generation_seed_base=seed,
     ).create(population, issues)
 
     payload = [

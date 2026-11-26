@@ -91,6 +91,7 @@ class PromptedDiscussionModel:
         return self._complete(
             "post",
             lambda limits: build_post_prompt(agent, topic, memories, limits),
+            agent=agent,
         )
 
     def write_reply(
@@ -105,27 +106,32 @@ class PromptedDiscussionModel:
             lambda limits: build_reply_prompt(
                 agent, topic, parent_text, memories, limits
             ),
+            agent=agent,
         )
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
         return self._complete(
             "stance",
             lambda limits: build_stance_prompt(agent, topic, limits),
+            agent=agent,
         )
 
     def _complete(
         self,
         request_kind: str,
         build_user: Callable[[GenerationLimits], str],
+        *,
+        agent: Agent,
     ) -> str:
         """Shared retry path used by write_post, write_reply, and answer_stance_question."""
         limits = self.limits
         api_max = getattr(self.limits, f"{request_kind}_max_tokens")
+        base_seed = _agent_generation_seed(agent, self.seed)
         for attempt in range(self.token_limit_retries + 1):
             system_prompt = build_discussion_system_prompt(limits)
             user_prompt = build_user(limits)
             seed = (
-                _stable_seed(self.seed, request_kind, user_prompt) + attempt
+                _stable_seed(base_seed, request_kind, user_prompt) + attempt
             ) & 0x7FFFFFFF
             try:
                 response = self.complete(
@@ -489,6 +495,13 @@ def make_discussion_model(
         token_limit_retries=int(settings.get("token_limit_retries", 5)),
         retry_backoff_seconds=float(settings.get("retry_backoff_seconds", 1.0)),
     )
+
+
+def _agent_generation_seed(agent: Agent, fallback: int) -> int:
+    raw = agent.profile.get("generation_seed")
+    if raw is None:
+        return int(fallback) & 0x7FFFFFFF
+    return int(raw) & 0x7FFFFFFF
 
 
 def _stable_seed(base_seed: int, request_kind: str, prompt: str) -> int:

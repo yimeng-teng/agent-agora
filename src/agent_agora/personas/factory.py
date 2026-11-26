@@ -7,6 +7,12 @@ from ..domain import Agent, PoliticalGroup
 from .profiles import DemographicSampler, ProfileGenerator, TemplateProfileGenerator
 
 
+def assign_unique_generation_seeds(agents: list[Agent], base_seed: int) -> None:
+    """Give each agent a unique sampling seed, assigned in agent-id order."""
+    for index, agent in enumerate(sorted(agents, key=lambda item: item.id)):
+        agent.profile["generation_seed"] = (int(base_seed) + index) & 0x7FFFFFFF
+
+
 class PopulationFactory:
     """Creates controlled populations without depending on a profile provider."""
 
@@ -18,9 +24,11 @@ class PopulationFactory:
         profile_generator: ProfileGenerator | None = None,
         correlation_strength: float = 0.5,
         cces_path: str | None = None,
+        generation_seed_base: int | None = None,
     ):
         del correlation_strength  # retained in configs for backward compatibility; unused
         self.rng = rng
+        self.generation_seed_base = generation_seed_base
         self.profile_generator = profile_generator or TemplateProfileGenerator()
         self.demographics = DemographicSampler(profile_rng or rng, cces_path=cces_path)
 
@@ -62,5 +70,7 @@ class PopulationFactory:
                     )
                 )
         self.rng.shuffle(agents)
+        base = 0 if self.generation_seed_base is None else self.generation_seed_base
+        assign_unique_generation_seeds(agents, base)
         return agents
 
