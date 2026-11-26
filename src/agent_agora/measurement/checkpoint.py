@@ -36,9 +36,20 @@ def load_ordered_csv_prefix(
     return valid
 
 
+def flatten_csv_text(value: object) -> str:
+    return " ".join(str(value).split())
+
+
 def write_csv_atomic(path: Path, fieldnames: Sequence[str], rows: Sequence[dict]) -> None:
     buffer = io.StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=list(fieldnames), extrasaction="ignore")
+    writer = csv.DictWriter(
+        buffer,
+        fieldnames=list(fieldnames),
+        extrasaction="ignore",
+        lineterminator="\n",
+    )
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows(
+        {key: flatten_csv_text(row.get(key, "")) for key in fieldnames} for row in rows
+    )
     write_text_atomic(path, buffer.getvalue())

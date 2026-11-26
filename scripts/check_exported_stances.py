@@ -17,7 +17,11 @@ from agent_agora.domain import TOPICS, Agent, PoliticalGroup, get_topics
 from agent_agora.environment import load_env_file
 from agent_agora.llm import make_discussion_model
 from agent_agora.measurement import make_stance_scorer
-from agent_agora.measurement.checkpoint import load_ordered_csv_prefix, write_csv_atomic
+from agent_agora.measurement.checkpoint import (
+    flatten_csv_text,
+    load_ordered_csv_prefix,
+    write_csv_atomic,
+)
 
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
 DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
@@ -219,8 +223,8 @@ def main() -> int:
                 print(f"{label} cached", flush=True)
                 continue
             print(f"{label} …", flush=True)
-            statement = model.answer_stance_question(agent, topic)
-            if not statement.strip():
+            statement = flatten_csv_text(model.answer_stance_question(agent, topic))
+            if not statement:
                 failures.append(f"{agent.id}/{topic.slug}: empty statement")
                 print(f"{label} empty statement", flush=True)
                 continue

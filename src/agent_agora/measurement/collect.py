@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from ..domain import Agent, DiscussionTopic
-from .checkpoint import load_ordered_csv_prefix, write_csv_atomic
+from .checkpoint import flatten_csv_text, load_ordered_csv_prefix, write_csv_atomic
 
 STATEMENT_FIELDS = ("id", "issue", "statement")
 
@@ -25,7 +25,7 @@ def measure_agent_stances(
         checkpoint_csv, expected, accept=_accept_statement_row
     )
     statements = {
-        (str(row["id"]), str(row["issue"])): str(row["statement"]).strip()
+        (str(row["id"]), str(row["issue"])): flatten_csv_text(row["statement"])
         for row in cached
     }
     rows = [
@@ -43,7 +43,7 @@ def measure_agent_stances(
             key = (agent.id, topic.slug)
             if key in statements:
                 continue
-            statement = str(model.answer_stance_question(agent, topic)).strip()
+            statement = flatten_csv_text(model.answer_stance_question(agent, topic))
             statements[key] = statement
             rows.append({"id": agent.id, "issue": topic.slug, "statement": statement})
             if checkpoint_csv is not None:
