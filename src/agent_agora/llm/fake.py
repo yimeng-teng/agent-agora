@@ -10,7 +10,7 @@ class DeterministicLanguageModel:
         self, agent: Agent, topic: DiscussionTopic, memories: list[MemoryRecord]
     ) -> str:
         return (
-            f"Topic: {topic.discussion_prompt} "
+            f"Issue: {topic.label} "
             f"I hold {self._position(agent.stance_for(topic.slug))}."
         )
 

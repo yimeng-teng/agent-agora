@@ -71,7 +71,7 @@ class DiscussionEngine:
         author = self._choose_root_author(agents, exclude_author_id)
         thread_id = f"{issue}_thread_{round_index + 1:02d}"
         root_text = self.model.write_post(
-            author, topic, self.memory.retrieve(author, issue, topic.discussion_prompt)
+            author, topic, self.memory.retrieve(author, issue, topic.label)
         )
         root = Comment(
             id=f"{thread_id}_root",

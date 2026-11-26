@@ -148,7 +148,6 @@ function normalizedTopics(run) {
   return (run.experiment?.issues ?? []).map((slug) => ({
     slug,
     label: slug.replaceAll("_", " "),
-    discussion_prompt: "",
   }));
 }
 
@@ -157,7 +156,7 @@ function renderSelectedRun() {
   const experiment = run.experiment ?? {};
   const agents = new Map((run.agents ?? []).map((agent) => [agent.id, agent]));
   const topics = normalizedTopics(run);
-  elements.title.textContent = experiment.name ?? "Simulation";
+    elements.title.textContent = "Simulation";
   elements.badge.textContent = run.status;
   elements.badge.className = `status-badge ${run.status}`;
   elements.time.textContent = formatDate(run.archive?.archived_at);
@@ -208,9 +207,7 @@ function renderSelectedRun() {
   if (topic) {
     const label = document.createElement("strong");
     label.textContent = topic.label;
-    const prompt = document.createElement("span");
-    prompt.textContent = topic.discussion_prompt || "Discussion prompt unavailable in this archive.";
-    elements.context.append(label, prompt);
+    elements.context.append(label);
   }
 
   const threads = (run.threads ?? []).filter((thread) => thread.issue === state.topic);

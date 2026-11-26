@@ -529,6 +529,10 @@ class DiscussionPromptTests(unittest.TestCase):
             reply_prompt,
         )
         self.assertIn("Voice:", post_prompt)
+        self.assertIn(f"Issue: {self.topic.label}", post_prompt)
+        self.assertIn(f"Issue: {self.topic.label}", reply_prompt)
+        self.assertNotIn(self.topic.discussion_prompt, post_prompt)
+        self.assertNotIn(self.topic.discussion_prompt, reply_prompt)
         self.assertIn("Assigned stance calibration:", post_prompt)
         self.assertIn("Assigned stance calibration:", reply_prompt)
         self.assertIn("personally attack the parent commenter", reply_prompt)
@@ -625,7 +629,8 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         call = self.calls[0]
         self.assertIn("at most 140 tokens for a new post", call["system"])
         self.assertIn("never exceed 180 tokens", call["user"])
-        self.assertIn(self.topic.discussion_prompt, call["user"])
+        self.assertIn(f"Issue: {self.topic.label}", call["user"])
+        self.assertNotIn(self.topic.discussion_prompt, call["user"])
         self.assertEqual(call["max_tokens"], 180)
         self.assertIsInstance(call["seed"], int)
 
@@ -644,6 +649,8 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.model.write_reply(self.agent, self.topic, parent, [])
         call = self.calls[0]
         self.assertIn(parent, call["user"])
+        self.assertIn(f"Issue: {self.topic.label}", call["user"])
+        self.assertNotIn(self.topic.discussion_prompt, call["user"])
         self.assertIn("Aim for no more than 90 tokens", call["user"])
         self.assertIn("never exceed 120 tokens", call["user"])
         self.assertEqual(call["max_tokens"], 120)
@@ -1031,7 +1038,8 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("before_statement", result["measurements"][0])
         self.assertIn("after_statement", result["measurements"][0])
         first_topic = get_topic(result["threads"][0]["issue"])
-        self.assertIn(first_topic.discussion_prompt, result["threads"][0]["root"]["text"])
+        self.assertIn(first_topic.label, result["threads"][0]["root"]["text"])
+        self.assertNotIn(first_topic.discussion_prompt, result["threads"][0]["root"]["text"])
         self.assertEqual(sum(result["summary"]["outcome_counts"].values()), 12)
         self.assertEqual(result["summary"]["memory_count"], len(result["memories"]))
         self.assertGreater(result["summary"]["reflection_count"], 0)

@@ -75,7 +75,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
 
 Style:
 {_shared_style_instructions()}
@@ -95,7 +95,7 @@ def build_post_prompt(
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post about the discussion topic below. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle, claim, or anecdote. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
 Assigned stance calibration:
 {_position_calibration(agent, topic)}
@@ -105,7 +105,7 @@ Follow the assigned calibration for direction, intensity, and conditionality. Re
 Profile:
 {_profile_context(agent)}
 
-Topic: {topic.discussion_prompt}
+Issue: {topic.label}
 
 Relevant memories:
 {_memory_context(memories)}"""
@@ -128,7 +128,7 @@ Follow the assigned calibration for direction, intensity, and conditionality. Yo
 Profile:
 {_profile_context(agent)}
 
-Discussion topic: {topic.discussion_prompt}
+Issue: {topic.label}
 
 Parent comment:
 {parent_text}
