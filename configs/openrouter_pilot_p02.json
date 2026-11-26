@@ -1,0 +1,43 @@
+{
+  "name": "pilot_p02_extreme_heavy",
+  "seed": 42,
+  "population": {
+    "liberal_moderate": 1,
+    "liberal_extreme": 3,
+    "conservative_moderate": 1,
+    "conservative_extreme": 3
+  },
+  "profile_generation": {
+    "backend": "template",
+    "seed": 42,
+    "cces_path": "data/ces25_complete.csv.gz"
+  },
+  "discussion_generation": {
+    "backend": "openrouter",
+    "temperature": 0.2,
+    "seed": 42,
+    "limits": {
+      "post_target_tokens": 140,
+      "post_max_tokens": 180,
+      "reply_target_tokens": 90,
+      "reply_max_tokens": 120,
+      "reflection_target_tokens": 140,
+      "reflection_max_tokens": 180
+    }
+  },
+  "stance_measurement": {
+    "backend": "labse",
+    "model": "sentence-transformers/LaBSE",
+    "anchor_file": "configs/ideological_anchors.json",
+    "anchor_sha256": "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18",
+    "device": "cuda",
+    "cache_dir": "models/sentence-transformers",
+    "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+    "local_files_only": true
+  },
+  "issues": ["immigration"],
+  "rounds_per_issue": 2,
+  "replies_per_round": 3,
+  "reflection_threshold": 4,
+  "output_root": "outputs/02_pilot_run"
+}
