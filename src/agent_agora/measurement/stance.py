@@ -163,6 +163,25 @@ class LaBSEStanceScorer:
         self._ensure_axes()
         return self._apply_calibration(raw, issue)
 
+    def score_anchors(self) -> list[dict[str, Any]]:
+        items: list[tuple[str, str, str, int]] = []
+        for issue, pairs in self.anchor_pairs.items():
+            for index, (liberal, conservative) in enumerate(pairs, start=1):
+                items.append((liberal, issue, "liberal", index))
+                items.append((conservative, issue, "conservative", index))
+        scored = self.score_many_with_raw([(text, issue) for text, issue, _, _ in items])
+        return [
+            {
+                "issue": issue,
+                "pair_index": index,
+                "side": side,
+                "labse_raw": raw,
+                "labse": calibrated,
+                "statement": text,
+            }
+            for (text, issue, side, index), (raw, calibrated) in zip(items, scored)
+        ]
+
     def _pair_from_raw(self, raw: float, issue: str) -> tuple[float, float]:
         return raw, self._apply_calibration(raw, issue)
 

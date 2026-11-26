@@ -308,6 +308,9 @@ class MeasurementTests(unittest.TestCase):
             scorer.calibrate_raw((raw_left + raw_right) / 2.0, "issue"),
             0.0,
         )
+        anchors = {row["side"]: row for row in scorer.score_anchors()}
+        self.assertAlmostEqual(anchors["liberal"]["labse"], -1.0)
+        self.assertAlmostEqual(anchors["conservative"]["labse"], 1.0)
 
     def test_labse_scorer_rejects_unknown_issue(self):
         scorer = LaBSEStanceScorer(
