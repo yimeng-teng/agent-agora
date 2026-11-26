@@ -430,6 +430,10 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("controlled social-science research", prompt)
         self.assertIn("not as an AI assistant", prompt)
         self.assertIn("Do not automatically soften a position", prompt)
+        self.assertIn("not like a survey report", prompt)
+        self.assertIn('Do not mechanically begin with "I believe"', prompt)
+        self.assertIn("Everyday rough reasoning is allowed", prompt)
+        self.assertIn("Do not add slurs, threats, or calls to violence", prompt)
 
     def test_action_prompts_repeat_the_applicable_limit(self):
         post_prompt = build_post_prompt(self.agent, self.topic, [])
@@ -445,6 +449,9 @@ class DiscussionPromptTests(unittest.TestCase):
             reply_prompt,
         )
         self.assertIn("Voice:", post_prompt)
+        self.assertIn("Assigned stance calibration:", post_prompt)
+        self.assertIn("Assigned stance calibration:", reply_prompt)
+        self.assertIn("personally attack the parent commenter", reply_prompt)
         self.assertNotIn("generation_seed", post_prompt)
         self.assertNotIn("Current stance", post_prompt)
         self.assertNotIn("Current stance", reply_prompt)
@@ -463,9 +470,10 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Direction: liberal", prompt)
         self.assertIn(f"Policy target: {self.topic.liberal_anchor}", prompt)
         self.assertIn("Intensity: MODERATE", prompt)
+        self.assertIn("holding under typical conditions", prompt)
         self.assertIn("Do not default to the center", prompt)
-        self.assertIn("not like a survey report", prompt)
-        self.assertIn('Do not mechanically begin with "I believe"', prompt)
+        self.assertIn("Rough, informal argument is allowed", prompt)
+        self.assertIn("do not insult, mock, or personally attack other people", prompt)
         self.assertIn("You may invent a plausible anecdote", prompt)
         self.assertIn("every invented detail must fit the Profile", prompt)
 
@@ -480,6 +488,7 @@ class DiscussionPromptTests(unittest.TestCase):
             prompt,
         )
         self.assertIn("Intensity: EXTREME", prompt)
+        self.assertIn("unconditional principle", prompt)
         self.assertIn("commit to the target policy direction in the first sentence", prompt)
 
     def test_generation_limits_must_be_positive(self):

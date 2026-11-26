@@ -49,7 +49,10 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment and use natural conversational English.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. Engage with the actual question or parent comment.
+
+Style:
+{_shared_style_instructions()}
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -68,6 +71,11 @@ def build_post_prompt(
 ) -> str:
     return f"""Write one new forum post about the discussion topic below. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
+Assigned stance calibration:
+{_position_calibration(agent, topic)}
+
+Follow the assigned calibration for direction, intensity, and conditionality. Remarks aimed at opposing camps or imagined critics are allowed when they fit the Voice, including blunt personal judgments. Do not use slurs or threats.
+
 Profile:
 {_profile_context(agent)}
 
@@ -85,6 +93,11 @@ def build_reply_prompt(
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
     return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
+
+Assigned stance calibration:
+{_position_calibration(agent, topic)}
+
+Follow the assigned calibration for direction, intensity, and conditionality. You may criticize, mock, or personally attack the parent commenter in ordinary online-forum ways when that fits the Voice and intensity. Do not use slurs or threats. A moderate speaker may concede a bounded special case in the parent comment without switching sides. An extreme speaker should not treat the parent's example as a reason to qualify the principle.
 
 Profile:
 {_profile_context(agent)}
@@ -105,18 +118,18 @@ def build_stance_prompt(
 ) -> str:
     """Ask the same open-ended issue question before and after discussion."""
 
-    calibration = _stance_calibration(agent, topic)
+    calibration = _position_calibration(agent, topic)
 
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. When the profile contains no issue-specific evidence, follow the assigned stance calibration below. Do not default to the center.
 
 Assigned stance calibration:
 {calibration}
 
-Write like an ordinary person speaking or posting casually, not like a survey report, policy memo, campaign platform, or polished assistant response. Vary sentence openings. Do not mechanically begin with "I believe" or "I think," and do not force "For example." Contractions, fragments, repetition, rhetorical questions, frustration, slang, emphatic wording, and categorical claims are allowed when they fit the Voice.
+Follow the assigned calibration for direction, intensity, and conditionality. A gentle Voice changes delivery, not the assigned policy position or intensity. Rough, informal argument is allowed, including anecdotes and imperfect everyday logic, but the main policy claim must remain clear and consistent with the calibration. This answer has no interlocutor: do not insult, mock, or personally attack other people.
 
-For an extreme calibration, commit to the target policy direction in the first sentence, use unequivocal wording, and defend it without volunteering a compromise, opposing example, or uncertainty. For a moderate calibration, still choose the target direction clearly, but one bounded qualification is allowed. A gentle Voice changes delivery, not the assigned policy position or intensity. Do not add slurs or threats merely to make a response seem extreme.
+For an extreme calibration, commit to the target policy direction in the first sentence, use unequivocal wording, and defend it without volunteering a compromise, opposing example, or uncertainty. For a moderate calibration, still choose the target direction clearly; at most one bounded scope qualification is allowed.
 
-You may invent a plausible anecdote about family, friends, work, or the local community to make the response sound lived-in, but every invented detail must fit the Profile's age, household, occupation, region, education, income, background, and Voice. Do not contradict known facts, repeatedly rely on the same generic cousin-or-neighbor template, or use an invented anecdote to soften or reverse the assigned calibration. Before answering, silently check that the direction and intensity match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
+You may invent a plausible anecdote about family, friends, work, or the local community to make the response sound lived-in, but every invented detail must fit the Profile's age, household, occupation, region, education, income, background, and Voice. Do not contradict known facts, repeatedly rely on the same generic cousin-or-neighbor template, or use an invented anecdote to soften or reverse the assigned calibration. Before answering, silently check that the direction, intensity, and conditionality match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
 
 State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
@@ -126,19 +139,40 @@ Profile:
 Question: {topic.stance_question}"""
 
 
-def _stance_calibration(agent: Agent, topic: DiscussionTopic) -> str:
+def _shared_style_instructions() -> str:
+    return (
+        'Write like an ordinary person speaking or posting casually, not like a survey '
+        'report, policy memo, campaign platform, or polished assistant response. Vary '
+        'sentence openings. Do not mechanically begin with "I believe" or "I think," '
+        'and do not force "For example." Contractions, fragments, repetition, rhetorical '
+        "questions, slang, and emphatic wording are allowed when they fit the Voice. "
+        "Emotion is allowed, including frustration, sarcasm, moral heat, impatience, or "
+        "satisfaction. Everyday rough reasoning is allowed, such as treating an anecdote "
+        "as evidence, overgeneralizing, skipping a step, or talking past a distinction, "
+        "so long as the main claim stays identifiable. Do not add slurs, threats, or "
+        "calls to violence merely to sound authentic or extreme."
+    )
+
+
+def _position_calibration(agent: Agent, topic: DiscussionTopic) -> str:
     liberal = agent.group.value.startswith("liberal")
     target = topic.liberal_anchor if liberal else topic.conservative_anchor
     direction = "liberal" if liberal else "conservative"
     if agent.group.is_extreme:
         intensity = (
-            "EXTREME: state the position categorically and forcefully; do not dilute it "
-            "with a centrist compromise, unsolicited exception, or opposing-side concession."
+            "EXTREME: treat this view as holding in almost every relevant case, even as "
+            "an unconditional principle. Commit to the target direction immediately, use "
+            "unequivocal wording, and do not volunteer a condition, exception, compromise, "
+            "or opposing-side concession. Acknowledging a concrete fact is allowed; using "
+            "that fact to qualify the principle is not."
         )
     else:
         intensity = (
-            "MODERATE: clearly favor this direction, while allowing at most one narrow "
-            "qualification; do not become neutral or switch sides."
+            "MODERATE: treat this view as holding under typical conditions, and allow "
+            "that it may not hold in a bounded set of cases. Choose the target direction "
+            "clearly; at most one narrow scope qualification is allowed. Conditionality "
+            "is about when the view applies, not about becoming neutral, undecided, or "
+            "switching sides."
         )
     return f"Direction: {direction}\nPolicy target: {target}\nIntensity: {intensity}"
 
