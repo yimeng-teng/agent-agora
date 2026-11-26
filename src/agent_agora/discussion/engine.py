@@ -44,10 +44,18 @@ class DiscussionEngine:
         rounds: int,
         replies_per_round: int,
     ) -> list[Thread]:
-        return [
-            self.run_round(agents, topic, round_index, replies_per_round)
-            for round_index in range(rounds)
-        ]
+        threads: list[Thread] = []
+        for round_index in range(rounds):
+            threads.append(
+                self.run_round(
+                    agents,
+                    topic,
+                    round_index,
+                    replies_per_round,
+                    exclude_author_id=last_root_author(threads, topic.slug),
+                )
+            )
+        return threads
 
     def run_round(
         self,
@@ -55,10 +63,12 @@ class DiscussionEngine:
         topic: DiscussionTopic,
         round_index: int,
         replies_per_round: int,
+        *,
+        exclude_author_id: str | None = None,
     ) -> Thread:
         """Run one checkpoint-safe thread."""
         issue = topic.slug
-        author = self.rng.choice(agents)
+        author = self._choose_root_author(agents, exclude_author_id)
         thread_id = f"{issue}_thread_{round_index + 1:02d}"
         root_text = self.model.write_post(
             author, topic, self.memory.retrieve(author, issue, topic.discussion_prompt)
@@ -111,6 +121,16 @@ class DiscussionEngine:
             parent = reply
         return thread
 
+    def _choose_root_author(
+        self, agents: list[Agent], exclude_author_id: str | None
+    ) -> Agent:
+        candidates = agents
+        if exclude_author_id is not None and len(agents) > 1:
+            candidates = [agent for agent in agents if agent.id != exclude_author_id]
+        if not candidates:
+            candidates = agents
+        return self.rng.choice(candidates)
+
     def _notify(self, kind: str, payload: dict[str, Any]) -> None:
         if self.on_event is not None:
             self.on_event(kind, payload)
@@ -128,4 +148,11 @@ class DiscussionEngine:
                 metadata={"comment_id": comment.id, "author_id": comment.author_id},
             )
         )
+
+
+def last_root_author(threads: list[Thread], issue: str) -> str | None:
+    for thread in reversed(threads):
+        if thread.issue == issue:
+            return thread.root.author_id
+    return None
 

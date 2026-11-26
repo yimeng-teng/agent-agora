@@ -7,7 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
 
-from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
+from ..discussion import DeterministicOpinionUpdater, DiscussionEngine, last_root_author
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
@@ -270,7 +270,13 @@ class ExperimentRunner:
                     completed_rounds=completed_rounds,
                 )
                 all_threads.append(
-                    engine.run_round(agents, topic, round_index, self.replies_per_round)
+                    engine.run_round(
+                        agents,
+                        topic,
+                        round_index,
+                        self.replies_per_round,
+                        exclude_author_id=last_root_author(all_threads, issue),
+                    )
                 )
                 completed_rounds += 1
                 rounds_this_invocation += 1

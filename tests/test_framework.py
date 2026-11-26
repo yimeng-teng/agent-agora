@@ -8,8 +8,10 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
+from agent_agora.discussion import DiscussionEngine, DeterministicOpinionUpdater
 from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
+from agent_agora.memory import InMemoryMemoryService
 from agent_agora.environment import load_env_file
 from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
 from agent_agora.domain import OpinionOutcome, PoliticalGroup, TOPICS, get_topic
@@ -17,6 +19,7 @@ from agent_agora.llm import (
     CompletionResponse,
     CompletionTokenLimitError,
     DEFAULT_GENERATION_LIMITS,
+    DeterministicLanguageModel,
     GenerationLimits,
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
@@ -244,6 +247,34 @@ class PopulationTests(unittest.TestCase):
             _population_factory(rng=random.Random(1)).create(
                 {"liberal_moderate": 99}, ["immigration"]
             )
+
+
+class _AlwaysFirstRng:
+    def choice(self, seq):
+        return seq[0]
+
+    def sample(self, seq, k):
+        return list(seq)[:k]
+
+
+class DiscussionEngineTests(unittest.TestCase):
+    def test_same_issue_does_not_reuse_consecutive_root_authors(self):
+        agents = _population_factory(rng=random.Random(1)).create(
+            {"liberal_moderate": 2, "conservative_moderate": 2}, ["immigration"]
+        )
+        engine = DiscussionEngine(
+            DeterministicLanguageModel(),
+            InMemoryMemoryService(),
+            DeterministicOpinionUpdater(),
+            _AlwaysFirstRng(),
+        )
+        threads = engine.run_issue(
+            agents, get_topic("immigration"), rounds=4, replies_per_round=1
+        )
+        authors = [thread.root.author_id for thread in threads]
+        self.assertEqual(len(authors), 4)
+        for previous, current in zip(authors, authors[1:]):
+            self.assertNotEqual(previous, current)
 
 
 class MeasurementTests(unittest.TestCase):
