@@ -1,0 +1,69 @@
+from __future__ import annotations
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from ..domain import Agent, DiscussionTopic
+from .checkpoint import load_ordered_csv_prefix, write_csv_atomic
+
+STATEMENT_FIELDS = ("id", "issue", "statement")
+
+
+def measure_agent_stances(
+    agents: Sequence[Agent],
+    topics: Sequence[DiscussionTopic],
+    model: Any,
+    scorer: Any,
+    *,
+    checkpoint_csv: Path | None = None,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """Generate stance statements (resumable) then batch-score them."""
+    expected = [(agent.id, topic.slug) for agent in agents for topic in topics]
+    cached = load_ordered_csv_prefix(
+        checkpoint_csv, expected, accept=_accept_statement_row
+    )
+    statements = {
+        (str(row["id"]), str(row["issue"])): str(row["statement"]).strip()
+        for row in cached
+    }
+    rows = [
+        {"id": agent_id, "issue": issue, "statement": statements[(agent_id, issue)]}
+        for agent_id, issue in expected
+        if (agent_id, issue) in statements
+    ]
+    if checkpoint_csv is not None and checkpoint_csv.exists():
+        write_csv_atomic(checkpoint_csv, STATEMENT_FIELDS, rows)
+
+    for agent in agents:
+        for topic in topics:
+            key = (agent.id, topic.slug)
+            if key in statements:
+                continue
+            statement = str(model.answer_stance_question(agent, topic)).strip()
+            statements[key] = statement
+            rows.append({"id": agent.id, "issue": topic.slug, "statement": statement})
+            if checkpoint_csv is not None:
+                write_csv_atomic(checkpoint_csv, STATEMENT_FIELDS, rows)
+
+    pending = [
+        (agent.id, topic.slug, statements[(agent.id, topic.slug)])
+        for agent in agents
+        for topic in topics
+    ]
+    scores = scorer.score_many([(statement, issue) for _, issue, statement in pending])
+    measurements: dict[str, dict[str, dict[str, Any]]] = {}
+    for (agent_id, issue, statement), score in zip(pending, scores, strict=True):
+        measurements.setdefault(agent_id, {})[issue] = {
+            "statement": statement,
+            "score": score,
+        }
+    return measurements
+
+
+def _accept_statement_row(row: dict, agent_id: str, issue: str) -> bool:
+    return (
+        row.get("id") == agent_id
+        and row.get("issue") == issue
+        and bool(str(row.get("statement") or "").strip())
+    )

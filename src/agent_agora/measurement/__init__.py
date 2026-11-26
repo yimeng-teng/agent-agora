@@ -1,3 +1,4 @@
+from .collect import measure_agent_stances
 from .stance import (
     EmbeddedScorePlaceholder,
     LaBSEStanceScorer,
@@ -12,4 +13,5 @@ __all__ = [
     "make_stance_scorer",
     "load_anchor_pairs",
     "classify_outcome",
+    "measure_agent_stances",
 ]

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass, fields, replace
+from typing import Any
 
 from ..domain import Agent, DiscussionTopic, MemoryRecord
 
@@ -39,6 +41,14 @@ class GenerationLimits:
         ):
             if getattr(self, target_name) > getattr(self, max_name):
                 raise ValueError(f"{target_name} must not exceed {max_name}")
+
+    @classmethod
+    def from_mapping(cls, settings: Mapping[str, Any] | None = None) -> GenerationLimits:
+        values = {}
+        for item in fields(cls):
+            if settings and item.name in settings and settings[item.name] is not None:
+                values[item.name] = int(settings[item.name])
+        return cls(**values)
 
     def tighten(self, kind: str, step: int = 20) -> GenerationLimits:
         """Lower the instructed budget for one generation kind after a length hit."""

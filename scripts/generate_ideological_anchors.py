@@ -19,11 +19,11 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from agent_agora.domain import TOPICS, get_topics
 from agent_agora.environment import load_env_file
+from agent_agora.atomic import write_text_atomic
 from agent_agora.llm import (
-    CompletionTokenLimitError,
     CompletionResponse,
-    OpenAICompatibleChatCompletion,
-    TransientCompletionError,
+    complete_with_retries,
+    make_chat_completion,
 )
 
 DEFAULT_OUTPUT = PROJECT_ROOT / "configs" / "ideological_anchors.json"
@@ -132,13 +132,9 @@ def _extract_pairs(text: str, issue: str, expected_count: int) -> list[dict[str,
 
 
 def _write_atomic(path: Path, payload: dict[str, Any]) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
+    write_text_atomic(
+        path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
     )
-    temporary.replace(path)
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
@@ -199,13 +195,16 @@ def main() -> int:
     else:
         payload = _new_payload(args, model, issue_slugs)
 
-    completion = OpenAICompatibleChatCompletion(
-        model=model,
-        base_url=base_url,
-        api_key_env=args.api_key_env,
-        temperature=args.temperature,
-        timeout_seconds=120.0,
-        max_tokens_field="max_completion_tokens",
+    completion = make_chat_completion(
+        {
+            "model": model,
+            "base_url": base_url,
+            "api_key_env": args.api_key_env,
+            "temperature": args.temperature,
+            "timeout_seconds": 120.0,
+        },
+        backend="openrouter",
+        require_pricing=False,
     )
     for index, topic in enumerate(topics):
         if topic.slug in payload["issues"]:
@@ -213,20 +212,23 @@ def main() -> int:
             continue
         print(f"[{index + 1}/{len(topics)}] {topic.slug}: generating", flush=True)
         last_error: Exception | None = None
-        for attempt in range(3):
+        for attempt in range(6):
             try:
-                response = completion(
+                response = complete_with_retries(
+                    completion,
                     SYSTEM_PROMPT,
                     _prompt(topic, args.pairs_per_issue),
                     max_tokens=args.max_tokens,
                     seed=(args.seed + index + attempt) & 0x7FFFFFFF,
+                    retries=5,
+                    backoff_seconds=1.0,
                 )
                 text = response.text if isinstance(response, CompletionResponse) else response
                 pairs = _extract_pairs(text, topic.slug, args.pairs_per_issue)
                 break
-            except (CompletionTokenLimitError, TransientCompletionError, ValueError) as error:
+            except ValueError as error:
                 last_error = error
-                if attempt == 2:
+                if attempt == 5:
                     raise
                 time.sleep(2**attempt)
             except RuntimeError:

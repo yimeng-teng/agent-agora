@@ -4,8 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import json
 import math
 import sys
@@ -14,10 +12,12 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from agent_agora.atomic import write_text_atomic
 from agent_agora.domain import TOPICS, Agent, PoliticalGroup, get_topics
 from agent_agora.environment import load_env_file
 from agent_agora.llm import make_discussion_model
 from agent_agora.measurement import make_stance_scorer
+from agent_agora.measurement.checkpoint import load_ordered_csv_prefix, write_csv_atomic
 
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
 DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
@@ -118,9 +118,8 @@ def _median(values: list[float]) -> float:
 def _write_outputs(args: argparse.Namespace, rows: list[dict], topics) -> None:
     """Atomically persist the current checkpoint after every completed stance."""
     if args.output:
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        temporary = args.output.with_suffix(args.output.suffix + ".tmp")
-        temporary.write_text(
+        write_text_atomic(
+            args.output,
             json.dumps(
                 {
                     "input": str(args.input),
@@ -130,54 +129,33 @@ def _write_outputs(args: argparse.Namespace, rows: list[dict], topics) -> None:
                 },
                 indent=2,
                 ensure_ascii=False,
-            ) + "\n",
-            encoding="utf-8",
+            )
+            + "\n",
         )
-        temporary.replace(args.output)
     if args.output_csv:
-        args.output_csv.parent.mkdir(parents=True, exist_ok=True)
-        temporary = args.output_csv.with_suffix(args.output_csv.suffix + ".tmp")
-        with temporary.open("w", encoding="utf-8", newline="") as handle:
-            writer = csv.DictWriter(handle, fieldnames=CSV_FIELDS)
-            writer.writeheader()
-            writer.writerows(rows)
-            handle.flush()
-        temporary.replace(args.output_csv)
+        write_csv_atomic(args.output_csv, CSV_FIELDS, rows)
+
+
+def _accept_scored_row(row: dict, agent_id: str, issue: str) -> bool:
+    try:
+        raw_field = row.get("labse_raw")
+        raw = float(raw_field if raw_field not in (None, "") else row.get("labse"))
+    except (TypeError, ValueError):
+        return False
+    if (
+        row.get("id") != agent_id
+        or row.get("issue") != issue
+        or not str(row.get("statement") or "").strip()
+        or not math.isfinite(raw)
+        or not -1.0 <= raw <= 1.0
+    ):
+        return False
+    row["labse_raw"] = raw
+    return True
 
 
 def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list[dict]:
-    """Load only the complete, correctly ordered prefix of an existing CSV."""
-    if path is None or not path.exists():
-        return []
-    try:
-        raw = path.read_text(encoding="utf-8")
-        loaded = list(csv.DictReader(io.StringIO(raw, newline=""), strict=True))
-    except (OSError, csv.Error):
-        return []
-    if raw and not raw.endswith(("\n", "\r")):
-        loaded = loaded[:-1]
-
-    valid: list[dict] = []
-    for index, row in enumerate(loaded):
-        if index >= len(expected):
-            break
-        agent_id, issue = expected[index]
-        try:
-            raw_field = row.get("labse_raw")
-            raw = float(raw_field if raw_field not in (None, "") else row.get("labse"))
-        except (TypeError, ValueError):
-            break
-        if (
-            row.get("id") != agent_id
-            or row.get("issue") != issue
-            or not str(row.get("statement") or "").strip()
-            or not math.isfinite(raw)
-            or not -1.0 <= raw <= 1.0
-        ):
-            break
-        row["labse_raw"] = raw
-        valid.append(row)
-    return valid
+    return load_ordered_csv_prefix(path, expected, accept=_accept_scored_row)
 
 
 def main() -> int:

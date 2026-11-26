@@ -8,6 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from ..atomic import write_text_atomic
+
 
 class ArchiveManager:
     """Write timestamped, immutable paused and completed run archives."""
@@ -77,7 +79,9 @@ class ArchiveManager:
 
     @staticmethod
     def _write_json(path: Path, value: Any) -> None:
-        path.write_text(json.dumps(value, indent=2, ensure_ascii=False), encoding="utf-8")
+        write_text_atomic(
+            path, json.dumps(value, indent=2, ensure_ascii=False) + "\n"
+        )
 
 
 def resolve_checkpoint(path: Path) -> Path:

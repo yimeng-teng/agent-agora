@@ -24,8 +24,10 @@ from agent_agora.llm import (
     build_post_prompt,
     build_reply_prompt,
     build_stance_prompt,
+    complete_with_retries,
     make_discussion_model,
 )
+from agent_agora.measurement import measure_agent_stances
 from agent_agora.personas import (
     PopulationFactory,
     TemplateProfileGenerator,
@@ -241,6 +243,41 @@ class MeasurementTests(unittest.TestCase):
         def encode(self, sentences, **kwargs):
             self.calls.append((list(sentences), kwargs))
             return [self.vectors[sentence] for sentence in sentences]
+
+    def test_measure_agent_stances_resumes_from_csv(self):
+        agents = _population_factory(rng=random.Random(3)).create(
+            {"liberal_moderate": 2}, ["immigration"]
+        )
+        topic = get_topic("immigration")
+        calls = []
+
+        class Model:
+            def answer_stance_question(self, agent, asked_topic):
+                calls.append((agent.id, asked_topic.slug))
+                return f"statement for {agent.id}"
+
+        class Scorer:
+            def score_many(self, items):
+                return [0.1] * len(items)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "stances.csv"
+            path.write_text(
+                "id,issue,statement\n"
+                + "".join(
+                    f"{agent.id},immigration,cached {agent.id}\n" for agent in agents
+                ),
+                encoding="utf-8",
+            )
+            measured = measure_agent_stances(
+                agents, [topic], Model(), Scorer(), checkpoint_csv=path
+            )
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            measured[agents[0].id]["immigration"]["statement"],
+            f"cached {agents[0].id}",
+        )
+        self.assertEqual(measured[agents[0].id]["immigration"]["score"], 0.1)
 
     def test_outcome_classification(self):
         self.assertEqual(classify_outcome(-0.5, -0.2, 0.5), OpinionOutcome.ASSIMILATION)
@@ -509,6 +546,14 @@ class DiscussionPromptTests(unittest.TestCase):
         floor = GenerationLimits(stance_target_tokens=40, stance_max_tokens=40)
         self.assertIs(floor.tighten("stance"), floor)
 
+    def test_from_mapping_reads_stance_budgets(self):
+        limits = GenerationLimits.from_mapping(
+            {"stance_target_tokens": 90, "stance_max_tokens": 160}
+        )
+        self.assertEqual(limits.stance_target_tokens, 90)
+        self.assertEqual(limits.stance_max_tokens, 160)
+        self.assertEqual(limits.post_max_tokens, 180)
+
 
 class PromptedDiscussionModelTests(unittest.TestCase):
     def setUp(self):
@@ -563,12 +608,17 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             {
                 "backend": "openai_compatible",
                 "model": "test-model",
-                "limits": {"reply_target_tokens": 80},
+                "limits": {
+                    "reply_target_tokens": 80,
+                    "stance_target_tokens": 90,
+                    "stance_max_tokens": 160,
+                },
             },
             experiment_seed=12,
         )
         self.assertIsInstance(model, PromptedDiscussionModel)
         self.assertEqual(model.limits.reply_target_tokens, 80)
+        self.assertEqual(model.limits.stance_max_tokens, 160)
 
     def test_openrouter_factory_reads_endpoint_model_and_headers_from_environment(self):
         environment = {
@@ -850,6 +900,21 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "refusing to archive"):
                 completion("system", "user", max_tokens=120, seed=1)
 
+
+    def test_length_retry_raises_the_api_budget(self):
+        calls = []
+
+        def complete(system, user, *, max_tokens, seed):
+            calls.append(max_tokens)
+            if len(calls) == 1:
+                raise CompletionTokenLimitError("length")
+            return "ok"
+
+        result = complete_with_retries(
+            complete, "system", "user", max_tokens=3000, seed=1, retries=2, backoff_seconds=0
+        )
+        self.assertEqual(result, "ok")
+        self.assertEqual(calls, [3000, 4500])
 
     def test_timeout_is_classified_as_transient(self):
         completion = OpenAICompatibleChatCompletion(

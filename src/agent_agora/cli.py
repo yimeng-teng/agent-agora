@@ -57,6 +57,8 @@ def main(argv: list[str] | None = None) -> int:
 
     output_root = args.output_root or archived_output_root
     archive = ArchiveManager(output_root)
+    runner = ExperimentRunner.from_config(config)
+    runner.output_root = output_root
     pause_requested = False
 
     def request_pause(_signum, _frame) -> None:
@@ -66,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
             print("\npause requested; finishing the current thread before checkpointing...")
 
     signal.signal(signal.SIGINT, request_pause)
-    execution = ExperimentRunner.from_config(config).run(
+    execution = runner.run(
         checkpoint=checkpoint_state,
         should_pause=lambda: pause_requested,
         pause_after_rounds=args.pause_after_rounds,

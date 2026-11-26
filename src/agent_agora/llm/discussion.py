@@ -376,18 +376,15 @@ class OpenAICompatibleChatCompletion:
         return round(cost, 12)
 
 
-def make_discussion_model(
+def make_chat_completion(
     config: Mapping[str, Any] | None,
     *,
-    experiment_seed: int,
-):
+    backend: str,
+    require_pricing: bool = False,
+) -> OpenAICompatibleChatCompletion:
     settings = dict(config or {})
-    backend = str(settings.get("backend", "deterministic"))
-    if backend in {"deterministic", "fake"}:
-        return DeterministicLanguageModel()
     if backend not in {"openai_compatible", "openrouter"}:
         raise ValueError(f"unsupported discussion_generation backend: {backend}")
-
     is_openrouter = backend == "openrouter"
     model = setting_or_env(
         settings,
@@ -429,19 +426,9 @@ def make_discussion_model(
     if app_name:
         extra_headers["X-Title"] = app_name
 
-    limit_settings = dict(settings.get("limits", {}))
-    limits = GenerationLimits(
-        post_target_tokens=int(limit_settings.get("post_target_tokens", 140)),
-        post_max_tokens=int(limit_settings.get("post_max_tokens", 180)),
-        reply_target_tokens=int(limit_settings.get("reply_target_tokens", 90)),
-        reply_max_tokens=int(limit_settings.get("reply_max_tokens", 120)),
-        reflection_target_tokens=int(
-            limit_settings.get("reflection_target_tokens", 140)
-        ),
-        reflection_max_tokens=int(limit_settings.get("reflection_max_tokens", 180)),
-    )
-    if is_openrouter:
-        prices = _openrouter_prices(model, settings.get("pricing_csv"))
+    prices: dict[str, float | None]
+    if is_openrouter and require_pricing:
+        prices = dict(_openrouter_prices(model, settings.get("pricing_csv")))
     else:
         prices = {
             "input_price_per_million": _optional_price(
@@ -454,7 +441,7 @@ def make_discussion_model(
                 settings, "output_price_per_million", ""
             ),
         }
-    completion = OpenAICompatibleChatCompletion(
+    return OpenAICompatibleChatCompletion(
         model=model,
         base_url=base_url,
         api_key_env=str(
@@ -466,20 +453,39 @@ def make_discussion_model(
         timeout_seconds=float(settings.get("timeout_seconds", 60.0)),
         max_tokens_field=str(
             settings.get(
-                "max_tokens_field", "max_completion_tokens" if is_openrouter else "max_tokens"
+                "max_tokens_field",
+                "max_completion_tokens" if is_openrouter else "max_tokens",
             )
         ),
         extra_headers=extra_headers,
-        include_usage=is_openrouter,
+        include_usage=bool(settings.get("include_usage", is_openrouter and require_pricing)),
         input_price_per_million=prices["input_price_per_million"],
         cached_input_price_per_million=prices["cached_input_price_per_million"],
         output_price_per_million=prices["output_price_per_million"],
     )
+
+
+def make_discussion_model(
+    config: Mapping[str, Any] | None,
+    *,
+    experiment_seed: int,
+):
+    settings = dict(config or {})
+    backend = str(settings.get("backend", "deterministic"))
+    if backend in {"deterministic", "fake"}:
+        return DeterministicLanguageModel()
+    if backend not in {"openai_compatible", "openrouter"}:
+        raise ValueError(f"unsupported discussion_generation backend: {backend}")
+    completion = make_chat_completion(
+        settings,
+        backend=backend,
+        require_pricing=backend == "openrouter",
+    )
     return PromptedDiscussionModel(
         completion,
-        limits=limits,
+        limits=GenerationLimits.from_mapping(settings.get("limits")),
         seed=int(settings.get("seed", experiment_seed)),
-        model_name=f"{backend}:{model}",
+        model_name=f"{backend}:{completion.model}",
         token_limit_retries=int(settings.get("token_limit_retries", 5)),
         retry_backoff_seconds=float(settings.get("retry_backoff_seconds", 1.0)),
     )
@@ -587,3 +593,43 @@ def _optional_float(value: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return parsed if parsed >= 0 else None
+
+
+def complete_with_retries(
+    completion: DiscussionCompletion,
+    system: str,
+    user: str,
+    *,
+    max_tokens: int,
+    seed: int,
+    retries: int = 5,
+    backoff_seconds: float = 1.0,
+) -> str | CompletionResponse:
+    """Retry truncated JSON/API completions by raising the API budget, not shrinking the prompt."""
+    if retries < 0:
+        raise ValueError("retries must not be negative")
+    budget = max_tokens
+    for attempt in range(retries + 1):
+        try:
+            return completion(
+                system,
+                user,
+                max_tokens=budget,
+                seed=(seed + attempt) & 0x7FFFFFFF,
+            )
+        except (CompletionTokenLimitError, TransientCompletionError) as error:
+            if attempt == retries:
+                raise
+            if isinstance(error, CompletionTokenLimitError):
+                budget = min(max(budget + 256, budget * 3 // 2), max_tokens * 4)
+            delay = backoff_seconds * (2 ** attempt)
+            LOGGER.warning(
+                "completion attempt %d failed (%s); retrying in %.1fs (api_max_tokens=%d)",
+                attempt + 1,
+                error,
+                delay,
+                budget,
+            )
+            if delay:
+                time.sleep(delay)
+    raise RuntimeError("completion retries exhausted")

@@ -5,6 +5,8 @@ from .discussion import (
     CompletionResponse,
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
+    complete_with_retries,
+    make_chat_completion,
     make_discussion_model,
 )
 from .fake import DeterministicLanguageModel
@@ -26,6 +28,8 @@ __all__ = [
     "TransientCompletionError",
     "OpenAICompatibleChatCompletion",
     "make_discussion_model",
+    "make_chat_completion",
+    "complete_with_retries",
     "GenerationLimits",
     "DEFAULT_GENERATION_LIMITS",
     "build_discussion_system_prompt",

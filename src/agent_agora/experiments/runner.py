@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Callable
 
 from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
-from ..measurement import classify_outcome, make_stance_scorer
+from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
 from ..memory import InMemoryMemoryService
 from ..personas import PopulationFactory, make_profile_generator, resolve_cces_path
 
@@ -27,6 +29,7 @@ class ExperimentRunner:
         profile_generation: dict[str, Any] | None = None,
         discussion_generation: dict[str, Any] | None = None,
         stance_measurement: dict[str, Any] | None = None,
+        output_root: Path | None = None,
     ):
         if not issues:
             raise ValueError("at least one issue is required")
@@ -43,6 +46,7 @@ class ExperimentRunner:
         self.profile_generation = dict(profile_generation or {})
         self.discussion_generation = dict(discussion_generation or {})
         self.stance_measurement = dict(stance_measurement or {})
+        self.output_root = Path(output_root) if output_root is not None else None
 
     @classmethod
     def from_config(cls, config: dict[str, Any]) -> "ExperimentRunner":
@@ -57,6 +61,7 @@ class ExperimentRunner:
             profile_generation=dict(config.get("profile_generation", {})),
             discussion_generation=dict(config.get("discussion_generation", {})),
             stance_measurement=dict(config.get("stance_measurement", {})),
+            output_root=Path(config["output_root"]) if config.get("output_root") else None,
         )
 
     def to_config(self) -> dict[str, Any]:
@@ -106,7 +111,7 @@ class ExperimentRunner:
                 cces_path=resolve_cces_path(self.profile_generation),
             ).create(self.population, self.issues)
             memory = InMemoryMemoryService(self.reflection_threshold)
-            before = self._measure(agents, model, scorer)
+            before = self._measure(agents, model, scorer, "before")
             all_threads: list[Thread] = []
             next_issue_index = 0
             next_round_index = 0
@@ -162,7 +167,7 @@ class ExperimentRunner:
                         completed_rounds=completed_rounds,
                     )
 
-        after = self._measure(agents, model, scorer)
+        after = self._measure(agents, model, scorer, "after")
 
         measurements = []
         for agent in agents:
@@ -324,28 +329,27 @@ class ExperimentRunner:
         if checkpoint.get("runner_config") != self.to_config():
             raise ValueError("checkpoint configuration does not match the runner")
 
-    def _measure(self, agents, model, scorer) -> dict[str, dict[str, dict[str, Any]]]:
-        measurements: dict[str, dict[str, dict[str, Any]]] = {}
-        pending: list[tuple[str, str, str]] = []
+    def _measure(
+        self, agents, model, scorer, phase: str
+    ) -> dict[str, dict[str, dict[str, Any]]]:
         statement_model = (
             model
             if scorer.requires_generated_statement
             else DeterministicLanguageModel()
         )
-        for agent in agents:
-            measurements[agent.id] = {}
-            for topic in self.topics:
-                statement = statement_model.answer_stance_question(agent, topic)
-                measurements[agent.id][topic.slug] = {
-                    "statement": statement,
-                }
-                pending.append((agent.id, topic.slug, statement))
-        scores = scorer.score_many(
-            [(statement, issue) for _, issue, statement in pending]
+        return measure_agent_stances(
+            agents,
+            self.topics,
+            statement_model,
+            scorer,
+            checkpoint_csv=self._stance_checkpoint_path(phase),
         )
-        for (agent_id, issue, _), score in zip(pending, scores):
-            measurements[agent_id][issue]["score"] = score
-        return measurements
+
+    def _stance_checkpoint_path(self, phase: str) -> Path | None:
+        if self.output_root is None:
+            return None
+        name = re.sub(r"[^A-Za-z0-9_-]+", "_", self.name).strip("_") or "experiment"
+        return self.output_root / "_stance_checkpoints" / f"{name}_seed{self.seed}_{phase}.csv"
 
 
 def _tupleize(value: Any) -> Any:
