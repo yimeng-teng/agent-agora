@@ -35,8 +35,15 @@
     "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
     "local_files_only": true
   },
-  "issues": ["immigration"],
-  "rounds_per_issue": 2,
+  "issues": [
+    "government_assistance",
+    "business_regulation",
+    "religion_and_government",
+    "abortion_rights",
+    "immigration",
+    "same_sex_marriage"
+  ],
+  "rounds_per_issue": 1,
   "replies_per_round": 3,
   "reflection_threshold": 4,
   "output_root": "outputs/02_pilot_run"
