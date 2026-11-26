@@ -501,6 +501,14 @@ class DiscussionPromptTests(unittest.TestCase):
         ):
             GenerationLimits(reply_target_tokens=121)
 
+    def test_tighten_lowers_one_kind_without_dropping_below_the_floor(self):
+        tighter = DEFAULT_GENERATION_LIMITS.tighten("stance")
+        self.assertEqual(tighter.stance_max_tokens, 120)
+        self.assertEqual(tighter.stance_target_tokens, 80)
+        self.assertEqual(tighter.post_max_tokens, 180)
+        floor = GenerationLimits(stance_target_tokens=40, stance_max_tokens=40)
+        self.assertIs(floor.tighten("stance"), floor)
+
 
 class PromptedDiscussionModelTests(unittest.TestCase):
     def setUp(self):
@@ -648,7 +656,9 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         calls = []
 
         def complete(system, user, *, max_tokens, seed):
-            calls.append(seed)
+            calls.append(
+                {"seed": seed, "max_tokens": max_tokens, "user": user, "system": system}
+            )
             if failures:
                 raise failures.pop(0)
             return "Complete response."
@@ -660,29 +670,51 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             model.write_post(self.agent, self.topic, []), "Complete response."
         )
         self.assertEqual(len(calls), 3)
-        self.assertEqual(len(set(calls)), 3)
+        self.assertEqual(len({call["seed"] for call in calls}), 3)
+        self.assertEqual([call["max_tokens"] for call in calls], [180, 180, 180])
+        self.assertIn("never exceed 180 tokens", calls[0]["user"])
+        self.assertIn("never exceed 180 tokens", calls[1]["user"])
+        self.assertIn("never exceed 160 tokens", calls[2]["user"])
+        self.assertIn("never exceed 160 tokens", calls[2]["system"])
 
     def test_retry_is_shared_by_posts_replies_and_stances(self):
         methods = [
-            lambda model: model.write_post(self.agent, self.topic, []),
-            lambda model: model.write_reply(self.agent, self.topic, "parent", []),
-            lambda model: model.answer_stance_question(self.agent, self.topic),
+            (
+                lambda model: model.write_post(self.agent, self.topic, []),
+                180,
+                160,
+            ),
+            (
+                lambda model: model.write_reply(self.agent, self.topic, "parent", []),
+                120,
+                100,
+            ),
+            (
+                lambda model: model.answer_stance_question(self.agent, self.topic),
+                140,
+                120,
+            ),
         ]
-        for invoke in methods:
+        for invoke, api_max, tightened in methods:
             with self.subTest(invoke=invoke):
                 calls = []
 
                 def complete(system, user, *, max_tokens, seed):
-                    calls.append(seed)
+                    calls.append(
+                        {"max_tokens": max_tokens, "user": user, "system": system}
+                    )
                     if len(calls) == 1:
-                        raise TransientCompletionError("temporary")
+                        raise CompletionTokenLimitError("length")
                     return "Complete response."
 
                 model = PromptedDiscussionModel(
                     complete, token_limit_retries=1, retry_backoff_seconds=0
                 )
                 self.assertEqual(invoke(model), "Complete response.")
-                self.assertEqual(len(calls), 2)
+                self.assertEqual([call["max_tokens"] for call in calls], [api_max, api_max])
+                self.assertIn(f"never exceed {api_max} tokens", calls[0]["user"])
+                self.assertIn(f"never exceed {tightened} tokens", calls[1]["user"])
+                self.assertIn(f"never exceed {tightened} tokens", calls[1]["system"])
 
     def test_provider_accounting_is_accumulated(self):
         model = PromptedDiscussionModel(

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..domain import Agent, DiscussionTopic, MemoryRecord
 
@@ -39,6 +39,22 @@ class GenerationLimits:
         ):
             if getattr(self, target_name) > getattr(self, max_name):
                 raise ValueError(f"{target_name} must not exceed {max_name}")
+
+    def tighten(self, kind: str, step: int = 20) -> GenerationLimits:
+        """Lower the instructed budget for one generation kind after a length hit."""
+        if step < 1:
+            raise ValueError("step must be positive")
+        max_name = f"{kind}_max_tokens"
+        target_name = f"{kind}_target_tokens"
+        if not hasattr(self, max_name):
+            raise ValueError(f"unknown generation kind: {kind}")
+        current_max = getattr(self, max_name)
+        current_target = getattr(self, target_name)
+        if current_max <= 40:
+            return self
+        new_max = max(40, current_max - step)
+        new_target = max(1, min(current_target - step, new_max))
+        return replace(self, **{max_name: new_max, target_name: new_target})
 
 
 DEFAULT_GENERATION_LIMITS = GenerationLimits()

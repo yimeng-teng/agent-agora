@@ -8,7 +8,7 @@ import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -56,7 +56,11 @@ class DiscussionCompletion(Protocol):
 
 
 class PromptedDiscussionModel:
-    """Generate forum text from persona-aware, length-aware prompts."""
+    """Generate posts, replies, and stance answers with a shared length budget.
+
+    Truncated provider output is discarded. A length hit rebuilds that
+    request's prompt with a tighter instructed max; the API cap stays put.
+    """
 
     def __init__(
         self,
@@ -65,7 +69,7 @@ class PromptedDiscussionModel:
         limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
         seed: int = 42,
         model_name: str = "prompted_discussion",
-        token_limit_retries: int = 2,
+        token_limit_retries: int = 5,
         retry_backoff_seconds: float = 1.0,
     ):
         if token_limit_retries < 0:
@@ -84,11 +88,9 @@ class PromptedDiscussionModel:
     def write_post(
         self, agent: Agent, topic: DiscussionTopic, memories: list[MemoryRecord]
     ) -> str:
-        user_prompt = build_post_prompt(agent, topic, memories, self.limits)
         return self._complete(
-            user_prompt,
-            max_tokens=self.limits.post_max_tokens,
-            request_kind="post",
+            "post",
+            lambda limits: build_post_prompt(agent, topic, memories, limits),
         )
 
     def write_reply(
@@ -98,43 +100,56 @@ class PromptedDiscussionModel:
         parent_text: str,
         memories: list[MemoryRecord],
     ) -> str:
-        user_prompt = build_reply_prompt(
-            agent, topic, parent_text, memories, self.limits
-        )
         return self._complete(
-            user_prompt,
-            max_tokens=self.limits.reply_max_tokens,
-            request_kind="reply",
+            "reply",
+            lambda limits: build_reply_prompt(
+                agent, topic, parent_text, memories, limits
+            ),
         )
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
-        user_prompt = build_stance_prompt(agent, topic, self.limits)
         return self._complete(
-            user_prompt,
-            max_tokens=self.limits.stance_max_tokens,
-            request_kind="stance",
+            "stance",
+            lambda limits: build_stance_prompt(agent, topic, limits),
         )
 
-    def _complete(self, user_prompt: str, *, max_tokens: int, request_kind: str) -> str:
-        request_seed = _stable_seed(self.seed, request_kind, user_prompt)
+    def _complete(
+        self,
+        request_kind: str,
+        build_user: Callable[[GenerationLimits], str],
+    ) -> str:
+        """Shared retry path used by write_post, write_reply, and answer_stance_question."""
+        limits = self.limits
+        api_max = getattr(self.limits, f"{request_kind}_max_tokens")
         for attempt in range(self.token_limit_retries + 1):
+            system_prompt = build_discussion_system_prompt(limits)
+            user_prompt = build_user(limits)
+            seed = (
+                _stable_seed(self.seed, request_kind, user_prompt) + attempt
+            ) & 0x7FFFFFFF
             try:
                 response = self.complete(
-                    self.system_prompt,
+                    system_prompt,
                     user_prompt,
-                    max_tokens=max_tokens,
-                    seed=(request_seed + attempt) & 0x7FFFFFFF,
+                    max_tokens=api_max,
+                    seed=seed,
                 )
                 break
             except (CompletionTokenLimitError, TransientCompletionError) as error:
                 if attempt == self.token_limit_retries:
                     raise
+                if isinstance(error, CompletionTokenLimitError):
+                    limits = limits.tighten(request_kind)
                 delay = self.retry_backoff_seconds * (2 ** attempt)
                 LOGGER.warning(
-                    "completion attempt %d failed (%s); retrying in %.1fs",
+                    "completion attempt %d failed (%s); retrying in %.1fs "
+                    "(instructed %s_max_tokens=%d, api_max_tokens=%d)",
                     attempt + 1,
                     error,
                     delay,
+                    request_kind,
+                    getattr(limits, f"{request_kind}_max_tokens"),
+                    api_max,
                 )
                 if delay:
                     time.sleep(delay)
@@ -465,7 +480,7 @@ def make_discussion_model(
         limits=limits,
         seed=int(settings.get("seed", experiment_seed)),
         model_name=f"{backend}:{model}",
-        token_limit_retries=int(settings.get("token_limit_retries", 2)),
+        token_limit_retries=int(settings.get("token_limit_retries", 5)),
         retry_backoff_seconds=float(settings.get("retry_backoff_seconds", 1.0)),
     )
 
