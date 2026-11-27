@@ -558,8 +558,8 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Do not default to the center", prompt)
         self.assertIn("Rough, informal argument is allowed", prompt)
         self.assertIn("do not insult, mock, or personally attack other people", prompt)
-        self.assertIn("You may invent a plausible anecdote", prompt)
-        self.assertIn("every invented detail must fit the Profile", prompt)
+        self.assertIn("Speak from this person's own circumstances in the Profile", prompt)
+        self.assertIn("A direct claim plus one reason is enough", prompt)
 
     def test_stance_prompt_calibrates_extreme_group_to_issue_anchor(self):
         self.agent.group = PoliticalGroup.CONSERVATIVE_EXTREME

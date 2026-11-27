@@ -82,7 +82,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, certainty, and whether it uses examples), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, and certainty), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
 
 Style:
 {_shared_style_instructions()}
@@ -93,7 +93,7 @@ Output budgets:
 - Aim for at most {limits.reflection_target_tokens} tokens for a private reflection; never exceed {limits.reflection_max_tokens} tokens.
 - Aim for at most {limits.stance_target_tokens} tokens for a stance answer; never exceed {limits.stance_max_tokens} tokens.
 
-Treat these as strict generation budgets. Prioritize one clear claim and only the most relevant reason or example. Finish the thought within the applicable limit. Do not trail off or announce the limit, and do not rely on the forum to truncate your text."""
+Treat these as strict generation budgets. Prioritize one clear claim and only the most relevant reason. Finish the thought within the applicable limit. Do not trail off or announce the limit, and do not rely on the forum to truncate your text."""
 
 
 def build_post_prompt(
@@ -102,7 +102,7 @@ def build_post_prompt(
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle, claim, or anecdote. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, household, and outlook. The issue is a domain, not a survey question to answer. A direct claim plus one reason is enough. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
 Assigned stance calibration:
 {_position_calibration(agent, topic)}
@@ -158,11 +158,11 @@ def build_stance_prompt(
 Assigned stance calibration:
 {calibration}
 
-Follow the assigned calibration for direction, intensity, and conditionality. A gentle Voice changes delivery, not the assigned policy position or intensity. Rough, informal argument is allowed, including anecdotes and imperfect everyday logic, but the main policy claim must remain clear and consistent with the calibration. This answer has no interlocutor: do not insult, mock, or personally attack other people.
+Follow the assigned calibration for direction, intensity, and conditionality. A gentle Voice changes delivery, not the assigned policy position or intensity. Rough, informal argument is allowed, including imperfect everyday logic, but the main policy claim must remain clear and consistent with the calibration. This answer has no interlocutor: do not insult, mock, or personally attack other people.
 
 For an extreme calibration, commit to the target policy direction in the first sentence, use unequivocal wording, and defend it without volunteering a compromise, opposing example, or uncertainty. For a moderate calibration, still choose the target direction clearly; at most one bounded scope qualification is allowed.
 
-You may invent a plausible anecdote about family, friends, work, or the local community to make the response sound lived-in, but every invented detail must fit the Profile's age, household, occupation, region, education, income, background, and Voice. Do not contradict known facts, repeatedly rely on the same generic cousin-or-neighbor template, or use an invented anecdote to soften or reverse the assigned calibration. Before answering, silently check that the direction, intensity, and conditionality match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
+Speak from this person's own circumstances in the Profile. A direct claim plus one reason is enough. Do not invent extra biographical details that contradict known facts, or use a story to soften or reverse the assigned calibration. Before answering, silently check that the direction, intensity, and conditionality match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
 
 State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
@@ -258,10 +258,10 @@ def _shared_style_instructions() -> str:
         'and do not force "For example." Contractions, fragments, repetition, rhetorical '
         "questions, slang, and emphatic wording are allowed when they fit the Voice. "
         "Emotion is allowed, including frustration, sarcasm, moral heat, impatience, or "
-        "satisfaction. Everyday rough reasoning is allowed, such as treating an anecdote "
-        "as evidence, overgeneralizing, skipping a step, or talking past a distinction, "
-        "so long as the main claim stays identifiable. Do not add slurs, threats, or "
-        "calls to violence merely to sound authentic or extreme."
+        "satisfaction. Everyday rough reasoning is allowed, such as overgeneralizing, "
+        "skipping a step, or talking past a distinction, so long as the main claim stays "
+        "identifiable. Do not add slurs, threats, or calls to violence merely to sound "
+        "authentic or extreme."
     )
 
 
