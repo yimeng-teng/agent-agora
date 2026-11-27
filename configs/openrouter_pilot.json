@@ -10,12 +10,14 @@
   "profile_generation": {
     "backend": "template",
     "seed": 42,
-    "cces_path": "data/ces25_complete.csv.gz"
+    "cces_path": "data/ces25_complete.csv.gz",
+    "agents_file": "outputs/pilot_run_tmp/pilot_profiles/p00_profiles_seed42.json"
   },
   "discussion_generation": {
     "backend": "openrouter",
     "temperature": 0.2,
     "seed": 42,
+    "reasoning_effort": "none",
     "limits": {
       "post_target_tokens": 140,
       "post_max_tokens": 180,
@@ -33,7 +35,8 @@
     "device": "cuda",
     "cache_dir": "models/sentence-transformers",
     "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
-    "local_files_only": true
+    "local_files_only": true,
+    "before_file": "outputs/pilot_run_tmp/pilot_stances/p00_profiles_seed42.csv"
   },
   "issues": [
     "government_assistance",

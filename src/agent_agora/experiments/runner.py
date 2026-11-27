@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import csv
+import json
+import math
 import random
 import re
 from collections import Counter
@@ -11,6 +14,7 @@ from ..discussion import DeterministicOpinionUpdater, DiscussionEngine, last_roo
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
+from ..measurement.checkpoint import flatten_csv_text
 from ..memory import InMemoryMemoryService
 from ..personas import PopulationFactory, make_profile_generator, resolve_cces_path
 
@@ -121,20 +125,7 @@ class ExperimentRunner:
         scorer = make_stance_scorer(self.stance_measurement, self.topics)
         if checkpoint is None:
             rng = random.Random(self.seed)
-            profile_seed = int(self.profile_generation.get("seed", self.seed))
-            profile_rng = random.Random(profile_seed)
-            profile_generator = make_profile_generator(self.profile_generation)
-            correlation_strength = float(
-                self.profile_generation.get("correlation_strength", 0.5)
-            )
-            agents = PopulationFactory(
-                rng,
-                profile_rng=profile_rng,
-                profile_generator=profile_generator,
-                correlation_strength=correlation_strength,
-                cces_path=resolve_cces_path(self.profile_generation),
-                generation_seed_base=self.seed,
-            ).create(self.population, self.issues)
+            agents = self._load_or_create_agents(rng)
             memory = InMemoryMemoryService(self.reflection_threshold)
             all_threads: list[Thread] = []
             next_issue_index = 0
@@ -158,11 +149,10 @@ class ExperimentRunner:
                     phase="setup",
                 ),
             )
-            before = self._measure(
+            before = self._load_or_measure_before(
                 agents,
                 model,
                 scorer,
-                "before",
                 on_item=lambda item: emit(
                     "before",
                     "LaBSE scoring"
@@ -187,6 +177,24 @@ class ExperimentRunner:
                         status="running",
                         phase="before",
                     ),
+                ),
+            )
+            emit(
+                "before",
+                f"{sum(len(issues) for issues in before.values())} pretest stances",
+                completed_rounds=0,
+                snapshot=self._make_checkpoint(
+                    model=model,
+                    rng=rng,
+                    agents=agents,
+                    memory=memory,
+                    before=before,
+                    threads=all_threads,
+                    next_issue_index=0,
+                    next_round_index=0,
+                    completed_rounds=0,
+                    status="running",
+                    phase="before",
                 ),
             )
         else:
@@ -516,6 +524,38 @@ class ExperimentRunner:
         if checkpoint.get("runner_config") != self.to_config():
             raise ValueError("checkpoint configuration does not match the runner")
 
+    def _load_or_create_agents(self, rng: random.Random) -> list[Agent]:
+        agents_file = self.profile_generation.get("agents_file")
+        if agents_file:
+            return _load_agents_from_file(
+                _resolve_data_path(agents_file), self.population
+            )
+        profile_seed = int(self.profile_generation.get("seed", self.seed))
+        return PopulationFactory(
+            rng,
+            profile_rng=random.Random(profile_seed),
+            profile_generator=make_profile_generator(self.profile_generation),
+            correlation_strength=float(
+                self.profile_generation.get("correlation_strength", 0.5)
+            ),
+            cces_path=resolve_cces_path(self.profile_generation),
+            generation_seed_base=self.seed,
+        ).create(self.population, self.issues)
+
+    def _load_or_measure_before(
+        self,
+        agents,
+        model,
+        scorer,
+        on_item: Callable[[dict[str, Any]], None] | None = None,
+    ) -> dict[str, dict[str, dict[str, Any]]]:
+        before_file = self.stance_measurement.get("before_file")
+        if before_file:
+            return _load_before_measurements(
+                _resolve_data_path(before_file), agents, self.issues
+            )
+        return self._measure(agents, model, scorer, "before", on_item=on_item)
+
     def _measure(
         self,
         agents,
@@ -543,6 +583,109 @@ class ExperimentRunner:
             return None
         name = re.sub(r"[^A-Za-z0-9_-]+", "_", self.name).strip("_") or "experiment"
         return self.output_root / "_stance_checkpoints" / f"{name}_seed{self.seed}_{phase}.csv"
+
+
+def _resolve_data_path(value: str | Path) -> Path:
+    path = Path(value).expanduser()
+    return path if path.is_absolute() else (Path.cwd() / path).resolve()
+
+
+def _load_agents_from_file(path: Path, population: dict[str, int]) -> list[Agent]:
+    if not path.is_file():
+        raise FileNotFoundError(f"agents_file not found: {path}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError(f"agents_file must be a JSON array: {path}")
+    agents: list[Agent] = []
+    seen: set[str] = set()
+    for entry in payload:
+        agent_id = str(entry["id"])
+        if agent_id in seen:
+            raise ValueError(f"duplicate agent id in {path}: {agent_id}")
+        seen.add(agent_id)
+        profile = dict(entry.get("profile") or {})
+        raw_group = entry.get("group") or profile.get("political_group")
+        agents.append(
+            Agent(
+                id=agent_id,
+                username=str(entry.get("username") or agent_id),
+                group=PoliticalGroup(str(raw_group)),
+                profile=profile,
+                stances={},
+            )
+        )
+    expected = {
+        group.value: int(population.get(group.value, 0)) for group in PoliticalGroup
+    }
+    actual = {group.value: 0 for group in PoliticalGroup}
+    actual.update(Counter(agent.group.value for agent in agents))
+    if actual != expected:
+        raise ValueError(
+            f"agents_file population {actual} does not match config {expected}"
+        )
+    return agents
+
+
+def _load_before_measurements(
+    path: Path,
+    agents: list[Agent],
+    issues: list[str],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    if not path.is_file():
+        raise FileNotFoundError(f"before_file not found: {path}")
+    rows = _read_before_rows(path)
+    measurements: dict[str, dict[str, dict[str, Any]]] = {}
+    seen: set[tuple[str, str]] = set()
+    for row in rows:
+        agent_id = str(row.get("id") or "").strip()
+        issue = str(row.get("issue") or "").strip()
+        statement = flatten_csv_text(row.get("statement"))
+        raw_score = row.get("labse", row.get("score"))
+        try:
+            score = float(raw_score)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"before_file {path} missing calibrated score for {agent_id}/{issue}"
+            ) from exc
+        if not agent_id or not issue or not statement:
+            raise ValueError(f"before_file {path} has an incomplete row")
+        if not math.isfinite(score) or not -1.0 <= score <= 1.0:
+            raise ValueError(
+                f"before_file {path} score out of range for {agent_id}/{issue}: {score}"
+            )
+        key = (agent_id, issue)
+        if key in seen:
+            raise ValueError(f"before_file {path} duplicate row {agent_id}/{issue}")
+        seen.add(key)
+        measurements.setdefault(agent_id, {})[issue] = {
+            "statement": statement,
+            "score": score,
+        }
+    expected = {(agent.id, issue) for agent in agents for issue in issues}
+    missing = sorted(expected - seen)
+    if missing:
+        raise ValueError(
+            f"before_file {path} missing {len(missing)} rows, first: "
+            f"{missing[0][0]}/{missing[0][1]}"
+        )
+    return {
+        agent.id: {issue: measurements[agent.id][issue] for issue in issues}
+        for agent in agents
+    }
+
+
+def _read_before_rows(path: Path) -> list[dict[str, Any]]:
+    if path.suffix.lower() == ".json":
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            rows = payload.get("rows")
+        else:
+            rows = payload
+        if not isinstance(rows, list):
+            raise ValueError(f"before_file JSON must contain a rows array: {path}")
+        return rows
+    with path.open(encoding="utf-8", newline="") as handle:
+        return list(csv.DictReader(handle))
 
 
 def _tupleize(value: Any) -> Any:

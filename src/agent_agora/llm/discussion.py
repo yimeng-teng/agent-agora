@@ -26,6 +26,7 @@ from .prompts import (
 )
 
 LOGGER = logging.getLogger(__name__)
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +224,7 @@ class OpenAICompatibleChatCompletion:
         max_tokens_field: str = "max_tokens",
         extra_headers: Mapping[str, str] | None = None,
         include_usage: bool = False,
+        reasoning_effort: str | None = None,
         input_price_per_million: float | None = None,
         cached_input_price_per_million: float | None = None,
         output_price_per_million: float | None = None,
@@ -246,6 +248,7 @@ class OpenAICompatibleChatCompletion:
         self.max_tokens_field = max_tokens_field
         self.extra_headers = dict(extra_headers or {})
         self.include_usage = include_usage
+        self.reasoning_effort = _optional_reasoning_effort(reasoning_effort)
         self.input_price_per_million = input_price_per_million
         self.cached_input_price_per_million = cached_input_price_per_million
         self.output_price_per_million = output_price_per_million
@@ -273,6 +276,8 @@ class OpenAICompatibleChatCompletion:
             "seed": seed,
             self.max_tokens_field: max_tokens,
         }
+        if self.reasoning_effort is not None:
+            body["reasoning"] = {"effort": self.reasoning_effort}
         if self.include_usage:
             body["usage"] = {"include": True}
         headers = {
@@ -465,6 +470,7 @@ def make_chat_completion(
         ),
         extra_headers=extra_headers,
         include_usage=bool(settings.get("include_usage", is_openrouter and require_pricing)),
+        reasoning_effort=_configured_reasoning_effort(settings, is_openrouter=is_openrouter),
         input_price_per_million=prices["input_price_per_million"],
         cached_input_price_per_million=prices["cached_input_price_per_million"],
         output_price_per_million=prices["output_price_per_million"],
@@ -573,6 +579,24 @@ def _openrouter_prices(
             f"add it to {path}"
         )
     return prices_by_model[model]
+
+
+def _configured_reasoning_effort(
+    settings: Mapping[str, Any], *, is_openrouter: bool
+) -> str | None:
+    if "reasoning_effort" not in settings:
+        return "none" if is_openrouter else None
+    return _optional_reasoning_effort(settings.get("reasoning_effort"))
+
+
+def _optional_reasoning_effort(value: Any) -> str | None:
+    if value is None or value == "":
+        return None
+    effort = str(value).strip().lower()
+    if effort not in REASONING_EFFORTS:
+        allowed = ", ".join(REASONING_EFFORTS)
+        raise ValueError(f"reasoning_effort must be one of: {allowed}")
+    return effort
 
 
 def _optional_price(

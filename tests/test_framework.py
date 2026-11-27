@@ -677,6 +677,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             experiment_seed=12,
         )
         self.assertIsInstance(model, PromptedDiscussionModel)
+        self.assertIsNone(model.complete.reasoning_effort)
         self.assertEqual(model.limits.reply_target_tokens, 80)
         self.assertEqual(model.limits.stance_max_tokens, 160)
 
@@ -701,6 +702,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             model.complete.max_tokens_field, "max_completion_tokens"
         )
         self.assertTrue(model.complete.include_usage)
+        self.assertEqual(model.complete.reasoning_effort, "none")
         self.assertEqual(model.complete.input_price_per_million, 0.40)
         self.assertEqual(model.complete.cached_input_price_per_million, 0.10)
         self.assertEqual(model.complete.output_price_per_million, 1.60)
@@ -737,6 +739,18 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertEqual(model.complete.input_price_per_million, 0.57)
         self.assertEqual(model.complete.cached_input_price_per_million, 0.57)
         self.assertEqual(model.complete.output_price_per_million, 2.30)
+
+    def test_openrouter_factory_can_restore_reasoning(self):
+        model = make_discussion_model(
+            {
+                "backend": "openrouter",
+                "model": "moonshotai/kimi-k2.5",
+                "base_url": "https://openrouter.example/api/v1",
+                "reasoning_effort": "high",
+            },
+            experiment_seed=12,
+        )
+        self.assertEqual(model.complete.reasoning_effort, "high")
 
     def test_openrouter_factory_rejects_unpriced_model(self):
         with self.assertRaisesRegex(
@@ -915,8 +929,39 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
         self.assertEqual(text.accounting["cost_source"], "provider")
         self.assertEqual(captured["body"]["max_tokens"], 120)
         self.assertEqual(captured["body"]["seed"], 99)
+        self.assertNotIn("reasoning", captured["body"])
         self.assertEqual(captured["body"]["messages"][0]["content"], "system prompt")
         self.assertEqual(captured["timeout"], 7)
+
+    def test_request_sends_reasoning_effort_when_configured(self):
+        captured = {}
+
+        def urlopen(request, timeout):
+            captured["body"] = json.loads(request.data.decode("utf-8"))
+            return self.Response(
+                {
+                    "choices": [
+                        {
+                            "message": {"content": "Finished thought."},
+                            "finish_reason": "stop",
+                        }
+                    ]
+                }
+            )
+
+        completion = OpenAICompatibleChatCompletion(
+            model="moonshotai/kimi-k2.5",
+            api_key_env="TEST_DISCUSSION_KEY",
+            max_tokens_field="max_completion_tokens",
+            reasoning_effort="none",
+        )
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.llm.discussion.urllib.request.urlopen", urlopen
+        ):
+            completion("system prompt", "user prompt", max_tokens=120, seed=99)
+
+        self.assertEqual(captured["body"]["reasoning"], {"effort": "none"})
+        self.assertEqual(captured["body"]["max_completion_tokens"], 120)
 
     def test_configured_prices_estimate_cost_when_provider_omits_it(self):
         completion = OpenAICompatibleChatCompletion(
