@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields, replace
 from typing import Any
 
-from ..domain import Agent, DiscussionTopic, MemoryRecord
+from ..domain import Agent, DiscussionTopic, ForumAction, MemoryRecord
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +21,8 @@ class GenerationLimits:
     reflection_max_tokens: int = 180
     stance_target_tokens: int = 100
     stance_max_tokens: int = 140
+    choice_target_tokens: int = 40
+    choice_max_tokens: int = 80
 
     def __post_init__(self) -> None:
         for field_name in (
@@ -30,6 +34,8 @@ class GenerationLimits:
             "reflection_max_tokens",
             "stance_target_tokens",
             "stance_max_tokens",
+            "choice_target_tokens",
+            "choice_max_tokens",
         ):
             if getattr(self, field_name) < 1:
                 raise ValueError(f"{field_name} must be positive")
@@ -38,6 +44,7 @@ class GenerationLimits:
             ("reply_target_tokens", "reply_max_tokens"),
             ("reflection_target_tokens", "reflection_max_tokens"),
             ("stance_target_tokens", "stance_max_tokens"),
+            ("choice_target_tokens", "choice_max_tokens"),
         ):
             if getattr(self, target_name) > getattr(self, max_name):
                 raise ValueError(f"{target_name} must not exceed {max_name}")
@@ -163,6 +170,84 @@ Profile:
 {_profile_context(agent)}
 
 Question: {topic.stance_question}"""
+
+
+def build_choice_system_prompt() -> str:
+    return (
+        "You pick the next forum action for a fictional research participant. "
+        "Return only one JSON object. No markdown, no commentary."
+    )
+
+
+def build_choice_prompt(
+    agent: Agent,
+    legal_actions: Sequence[ForumAction],
+    catalog: Sequence[Mapping[str, Any]],
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+) -> str:
+    options = "\n".join(
+        f"- {json.dumps(action.as_json(), ensure_ascii=False)}" for action in legal_actions
+    )
+    visible = "\n".join(_catalog_line(item) for item in catalog) or "None yet."
+    return f"""Choose exactly one legal action. Aim for no more than {limits.choice_target_tokens} tokens and never exceed {limits.choice_max_tokens} tokens.
+
+Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. Do not invent ids or issues.
+
+Profile:
+{_profile_context(agent)}
+
+Visible comments:
+{visible}
+
+Legal actions:
+{options}
+
+Return only JSON, either {{"type":"post","issue":"<slug>"}} or {{"type":"reply","comment_id":"<id>"}}."""
+
+
+def parse_forum_action(
+    text: str, legal_actions: Sequence[ForumAction]
+) -> ForumAction | None:
+    payload = _extract_json_object(text)
+    if not payload:
+        return None
+    kind = str(payload.get("type") or payload.get("kind") or "").strip().lower()
+    issue = str(payload.get("issue") or "").strip()
+    comment_id = str(payload.get("comment_id") or "").strip()
+    for action in legal_actions:
+        if action.kind == "post" and kind == "post" and action.issue == issue:
+            return action
+        if action.kind == "reply" and kind == "reply" and action.comment_id == comment_id:
+            return action
+    return None
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    blob = text.strip()
+    if blob.startswith("```"):
+        blob = re.sub(r"^```(?:json)?\s*", "", blob)
+        blob = re.sub(r"\s*```$", "", blob)
+    try:
+        value = json.loads(blob)
+    except json.JSONDecodeError:
+        match = re.search(r"\{.*\}", blob, flags=re.DOTALL)
+        if not match:
+            return None
+        try:
+            value = json.loads(match.group(0))
+        except json.JSONDecodeError:
+            return None
+    return value if isinstance(value, dict) else None
+
+
+def _catalog_line(item: Mapping[str, Any]) -> str:
+    snippet = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()[:160]
+    parent = item.get("parent_id") or "root"
+    return (
+        f"- id={item.get('id')} issue={item.get('issue')} "
+        f"author={item.get('author_id')} t={item.get('forum_minute', 0)}min "
+        f"parent={parent} :: {snippet}"
+    )
 
 
 def _shared_style_instructions() -> str:

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
-from ..domain import Agent, DiscussionTopic, MemoryRecord
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ..domain import Agent, DiscussionTopic, ForumAction, MemoryRecord
 
 
 class DeterministicLanguageModel:
@@ -26,6 +29,19 @@ class DeterministicLanguageModel:
             f"I read your point about {topic.label.lower()}. "
             f"I hold {self._position(agent.stance_for(topic.slug))}.{recalled}"
         )
+
+    def choose_action(
+        self,
+        agent: Agent,
+        legal_actions: Sequence[ForumAction],
+        catalog: Sequence[Mapping[str, Any]],
+    ) -> ForumAction | None:
+        if not legal_actions:
+            return None
+        replies = [action for action in legal_actions if action.kind == "reply"]
+        if replies:
+            return replies[0]
+        return legal_actions[0]
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
         score = agent.stance_for(topic.slug)

@@ -8,21 +8,24 @@ import os
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from ..domain import Agent, DiscussionTopic, MemoryRecord
+from ..domain import Agent, DiscussionTopic, ForumAction, MemoryRecord
 from ..environment import setting_or_env
 from .fake import DeterministicLanguageModel
 from .prompts import (
     DEFAULT_GENERATION_LIMITS,
     GenerationLimits,
+    build_choice_prompt,
+    build_choice_system_prompt,
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
     build_stance_prompt,
+    parse_forum_action,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -117,6 +120,21 @@ class PromptedDiscussionModel:
             agent=agent,
         )
 
+    def choose_action(
+        self,
+        agent: Agent,
+        legal_actions: Sequence[ForumAction],
+        catalog: Sequence[Mapping[str, Any]],
+    ) -> ForumAction | None:
+        if not legal_actions:
+            return None
+        text = self._complete(
+            "choice",
+            lambda limits: build_choice_prompt(agent, legal_actions, catalog, limits),
+            agent=agent,
+        )
+        return parse_forum_action(text, legal_actions)
+
     def _complete(
         self,
         request_kind: str,
@@ -124,12 +142,16 @@ class PromptedDiscussionModel:
         *,
         agent: Agent,
     ) -> str:
-        """Shared retry path used by write_post, write_reply, and answer_stance_question."""
+        """Shared retry path used by write_post, write_reply, stance, and choose_action."""
         limits = self.limits
         api_max = getattr(self.limits, f"{request_kind}_max_tokens")
         base_seed = _agent_generation_seed(agent, self.seed)
         for attempt in range(self.token_limit_retries + 1):
-            system_prompt = build_discussion_system_prompt(limits)
+            system_prompt = (
+                build_choice_system_prompt()
+                if request_kind == "choice"
+                else build_discussion_system_prompt(limits)
+            )
             user_prompt = build_user(limits)
             seed = (
                 _stable_seed(base_seed, request_kind, user_prompt) + attempt

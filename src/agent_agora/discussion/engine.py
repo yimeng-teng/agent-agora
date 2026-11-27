@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import random
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from ..domain import Agent, Comment, DiscussionTopic, MemoryRecord, Thread
+from ..domain import Agent, Comment, DiscussionTopic, ForumAction, MemoryRecord, Thread
 from ..llm import LanguageModel
 from ..memory import MemoryService
 
@@ -22,7 +23,6 @@ class DeterministicOpinionUpdater:
         distance = abs(encountered_stance - current)
         susceptibility = 0.05 if agent.group.is_extreme else 0.12
         direction = encountered_stance - current
-        # Very distant views can produce a small contrast response.
         delta = (-0.035 * direction) if distance > 1.35 else (susceptibility * direction)
         updated = max(-1.0, min(1.0, current + delta))
         agent.stances[issue] = updated
@@ -36,6 +36,44 @@ class DiscussionEngine:
     updater: OpinionUpdater
     rng: random.Random
     on_event: Callable[[str, dict[str, Any]], None] | None = None
+
+    def run_forum(
+        self,
+        agents: list[Agent],
+        topics: Sequence[DiscussionTopic],
+        *,
+        max_posts: int,
+        total_writes: int,
+        parallelism: int = 2,
+    ) -> list[Thread]:
+        if max_posts < 1 or total_writes < 1 or parallelism < 1:
+            raise ValueError("max_posts, total_writes, and parallelism must be positive")
+        if not agents:
+            raise ValueError("at least one agent is required")
+        topic_by_slug = {topic.slug: topic for topic in topics}
+        threads: list[Thread] = []
+        next_minute = 0
+        writes = 0
+        while writes < total_writes:
+            remaining = total_writes - writes
+            legal = self._legal_actions(topics, threads, max_posts, remaining)
+            if not legal:
+                break
+            k = min(parallelism, remaining, len(agents))
+            actors = self.rng.sample(agents, k=k)
+            catalog = _catalog(threads)
+            choices = self._choose_parallel(actors, legal, catalog)
+            planned = self._resolve_choices(
+                choices, topics, threads, max_posts, remaining
+            )
+            if not planned:
+                break
+            texts = self._generate_parallel(planned, topic_by_slug, threads)
+            for (agent, action), text in zip(planned, texts, strict=True):
+                self._commit(threads, agent, action, text, next_minute, topic_by_slug)
+                next_minute += 1
+                writes += 1
+        return threads
 
     def run_issue(
         self,
@@ -66,7 +104,7 @@ class DiscussionEngine:
         *,
         exclude_author_id: str | None = None,
     ) -> Thread:
-        """Run one checkpoint-safe thread."""
+        """One isolated thread (legacy sequential scheduler)."""
         issue = topic.slug
         author = self._choose_root_author(agents, exclude_author_id)
         thread_id = f"{issue}_thread_{round_index + 1:02d}"
@@ -121,6 +159,169 @@ class DiscussionEngine:
             parent = reply
         return thread
 
+    def _choose_parallel(
+        self,
+        actors: Sequence[Agent],
+        legal: Sequence[ForumAction],
+        catalog: list[dict[str, Any]],
+    ) -> list[tuple[Agent, ForumAction | None]]:
+        def choose(agent: Agent) -> tuple[Agent, ForumAction | None]:
+            return agent, self.model.choose_action(agent, legal, catalog)
+
+        if len(actors) == 1:
+            return [choose(actors[0])]
+        with ThreadPoolExecutor(max_workers=len(actors)) as pool:
+            return list(pool.map(choose, actors))
+
+    def _generate_parallel(
+        self,
+        planned: Sequence[tuple[Agent, ForumAction]],
+        topic_by_slug: dict[str, DiscussionTopic],
+        threads: list[Thread],
+    ) -> list[str]:
+        def generate(item: tuple[Agent, ForumAction]) -> str:
+            agent, action = item
+            topic = topic_by_slug[action.issue]
+            if action.kind == "post":
+                memories = self.memory.retrieve(agent, action.issue, topic.label)
+                return self.model.write_post(agent, topic, memories)
+            parent = self._locate(threads, action.comment_id)[1]
+            memories = self.memory.retrieve(agent, action.issue, parent.text)
+            return self.model.write_reply(agent, topic, parent.text, memories)
+
+        if len(planned) == 1:
+            return [generate(planned[0])]
+        with ThreadPoolExecutor(max_workers=len(planned)) as pool:
+            return list(pool.map(generate, planned))
+
+    def _resolve_choices(
+        self,
+        choices: Sequence[tuple[Agent, ForumAction | None]],
+        topics: Sequence[DiscussionTopic],
+        threads: list[Thread],
+        max_posts: int,
+        remaining: int,
+    ) -> list[tuple[Agent, ForumAction]]:
+        reserved_posts = 0
+        planned: list[tuple[Agent, ForumAction]] = []
+        for agent, action in sorted(choices, key=lambda item: item[0].id):
+            slots_left = remaining - len(planned)
+            if slots_left <= 0:
+                break
+            legal = self._legal_actions(
+                topics, threads, max_posts, slots_left, reserved_posts=reserved_posts
+            )
+            if action is None or action not in legal:
+                action = self.rng.choice(legal) if legal else None
+            if action is None:
+                continue
+            if action.kind == "post":
+                reserved_posts += 1
+            planned.append((agent, action))
+        return planned
+
+    def _legal_actions(
+        self,
+        topics: Sequence[DiscussionTopic],
+        threads: list[Thread],
+        max_posts: int,
+        remaining_writes: int,
+        reserved_posts: int = 0,
+    ) -> list[ForumAction]:
+        posts_done = len(threads) + reserved_posts
+        posts_left = max(0, max_posts - posts_done)
+        force_post = posts_left > 0 and remaining_writes <= posts_left
+        actions: list[ForumAction] = []
+        if posts_left > 0:
+            actions.extend(ForumAction("post", topic.slug) for topic in topics)
+        if threads and not force_post:
+            actions.extend(
+                ForumAction("reply", comment.issue, comment.id)
+                for comment in _all_comments(threads)
+            )
+        if not threads and reserved_posts == 0:
+            return [action for action in actions if action.kind == "post"]
+        if force_post:
+            return [action for action in actions if action.kind == "post"]
+        if posts_left == 0:
+            return [action for action in actions if action.kind == "reply"]
+        return actions
+
+    def _commit(
+        self,
+        threads: list[Thread],
+        agent: Agent,
+        action: ForumAction,
+        text: str,
+        forum_minute: int,
+        topic_by_slug: dict[str, DiscussionTopic],
+    ) -> None:
+        if action.kind == "post":
+            topic = topic_by_slug[action.issue]
+            index = 1 + sum(1 for thread in threads if thread.issue == action.issue)
+            thread_id = f"{action.issue}_thread_{index:02d}"
+            root = Comment(
+                id=f"{thread_id}_root",
+                thread_id=thread_id,
+                author_id=agent.id,
+                issue=action.issue,
+                text=text,
+                stance=agent.stance_for(action.issue),
+                forum_minute=forum_minute,
+            )
+            thread = Thread(id=thread_id, issue=action.issue, root=root)
+            threads.append(thread)
+            self._remember(agent, root, "authored_post")
+            self._notify(
+                "post",
+                {
+                    "agent_id": agent.id,
+                    "issue": action.issue,
+                    "thread_id": thread_id,
+                    "thread": thread,
+                },
+            )
+            return
+
+        thread, parent = self._locate(threads, action.comment_id)
+        self._remember(agent, parent, "observed_comment")
+        self.updater.update(agent, parent.issue, parent.stance)
+        reply = Comment(
+            id=f"{thread.id}_c{forum_minute:04d}",
+            thread_id=thread.id,
+            author_id=agent.id,
+            issue=parent.issue,
+            text=text,
+            stance=agent.stance_for(parent.issue),
+            parent_id=parent.id,
+            forum_minute=forum_minute,
+        )
+        thread.add(reply)
+        self._remember(agent, reply, "authored_reply")
+        self._notify(
+            "reply",
+            {
+                "agent_id": agent.id,
+                "issue": parent.issue,
+                "thread_id": thread.id,
+                "reply_index": len(thread.comments),
+                "thread": thread,
+            },
+        )
+        if self.memory.reflect_if_needed(agent, parent.issue) is not None:
+            self._notify("reflection", {"agent_id": agent.id, "issue": parent.issue})
+
+    def _locate(self, threads: list[Thread], comment_id: str | None) -> tuple[Thread, Comment]:
+        if not comment_id:
+            raise ValueError("reply is missing comment_id")
+        for thread in threads:
+            if thread.root.id == comment_id:
+                return thread, thread.root
+            for comment in thread.comments:
+                if comment.id == comment_id:
+                    return thread, comment
+        raise KeyError(f"unknown comment: {comment_id}")
+
     def _choose_root_author(
         self, agents: list[Agent], exclude_author_id: str | None
     ) -> Agent:
@@ -156,3 +357,27 @@ def last_root_author(threads: list[Thread], issue: str) -> str | None:
             return thread.root.author_id
     return None
 
+
+def _all_comments(threads: Sequence[Thread]) -> list[Comment]:
+    comments: list[Comment] = []
+    for thread in threads:
+        comments.append(thread.root)
+        comments.extend(thread.comments)
+    return comments
+
+
+def _catalog(threads: Sequence[Thread]) -> list[dict[str, Any]]:
+    rows = []
+    for comment in _all_comments(threads):
+        rows.append(
+            {
+                "id": comment.id,
+                "issue": comment.issue,
+                "author_id": comment.author_id,
+                "forum_minute": comment.forum_minute,
+                "parent_id": comment.parent_id,
+                "text": comment.text,
+            }
+        )
+    rows.sort(key=lambda item: (item["forum_minute"], item["id"]))
+    return rows

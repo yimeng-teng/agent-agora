@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from typing import Protocol
+from collections.abc import Mapping, Sequence
+from typing import Any, Protocol
 
-from ..domain import Agent, DiscussionTopic, MemoryRecord
+from ..domain import Agent, DiscussionTopic, ForumAction, MemoryRecord
 
 
 class LanguageModel(Protocol):
@@ -19,4 +20,11 @@ class LanguageModel(Protocol):
     ) -> str: ...
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str: ...
+
+    def choose_action(
+        self,
+        agent: Agent,
+        legal_actions: Sequence[ForumAction],
+        catalog: Sequence[Mapping[str, Any]],
+    ) -> ForumAction | None: ...
 

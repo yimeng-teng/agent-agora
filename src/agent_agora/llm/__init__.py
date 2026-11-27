@@ -13,10 +13,13 @@ from .fake import DeterministicLanguageModel
 from .prompts import (
     DEFAULT_GENERATION_LIMITS,
     GenerationLimits,
+    build_choice_prompt,
+    build_choice_system_prompt,
     build_discussion_system_prompt,
     build_post_prompt,
     build_reply_prompt,
     build_stance_prompt,
+    parse_forum_action,
 )
 
 __all__ = [
@@ -33,6 +36,9 @@ __all__ = [
     "GenerationLimits",
     "DEFAULT_GENERATION_LIMITS",
     "build_discussion_system_prompt",
+    "build_choice_system_prompt",
+    "build_choice_prompt",
+    "parse_forum_action",
     "build_post_prompt",
     "build_reply_prompt",
     "build_stance_prompt",

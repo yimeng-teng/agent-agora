@@ -60,6 +60,18 @@ class MemoryRecord:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class ForumAction:
+    kind: str
+    issue: str
+    comment_id: str | None = None
+
+    def as_json(self) -> dict[str, str]:
+        if self.kind == "post":
+            return {"type": "post", "issue": self.issue}
+        return {"type": "reply", "comment_id": self.comment_id or "", "issue": self.issue}
+
+
 @dataclass(slots=True)
 class Comment:
     id: str
