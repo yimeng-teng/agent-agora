@@ -126,7 +126,8 @@ button { cursor: pointer; }
 .group-badge, .stance { padding: 3px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; }
 .group-badge.liberal { color: #1d5685; background: #dcecf8; }
 .group-badge.conservative { color: #823131; background: #f4dddd; }
-.stance { color: #4c5966; background: #edf0f2; font-variant-numeric: tabular-nums; }
+.stance, .forum-time { color: #4c5966; background: #edf0f2; font-variant-numeric: tabular-nums; }
+.forum-time { font-weight: 650; }
 .comment-text { margin: 0; color: #2c3742; line-height: 1.58; white-space: pre-wrap; }
 .no-threads { padding: 30px; text-align: center; color: var(--muted); background: white; border: 1px dashed #bdc8d1; }
 .error { color: #8b2828; }

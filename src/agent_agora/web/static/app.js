@@ -97,9 +97,11 @@ function renderRunList() {
     const dot = document.createElement("span");
     dot.className = `mini-status ${run.status}`;
     const progress = run.progress;
+    const done = progress?.completed_writes ?? progress?.completed_rounds;
+    const total = progress?.total_writes ?? progress?.total_rounds;
     const turns =
-      progress && Number.isFinite(progress.completed_rounds)
-        ? ` · ${progress.completed_rounds}/${progress.total_rounds} turns`
+      Number.isFinite(done) && Number.isFinite(total)
+        ? ` · ${done}/${total} writes`
         : ` · ${run.thread_count} threads`;
     meta.append(dot, `${run.status} · seed ${run.seed}${turns}`);
     button.append(title, meta);
@@ -126,8 +128,10 @@ async function selectRun(run, { keepTopic = false } = {}) {
   }
   state.selectedRun = await response.json();
   const topics = normalizedTopics(state.selectedRun);
-  if (!keepTopic || !topics.some((topic) => topic.slug === state.topic)) {
-    state.topic = topics[0]?.slug ?? null;
+  if (!keepTopic) {
+    state.topic = null;
+  } else if (state.topic != null && !topics.some((topic) => topic.slug === state.topic)) {
+    state.topic = null;
   }
   renderSelectedRun();
 }
@@ -156,22 +160,24 @@ function renderSelectedRun() {
   const experiment = run.experiment ?? {};
   const agents = new Map((run.agents ?? []).map((agent) => [agent.id, agent]));
   const topics = normalizedTopics(run);
-    elements.title.textContent = "Simulation";
+    elements.title.textContent = experiment.name ?? "Simulation";
   elements.badge.textContent = run.status;
   elements.badge.className = `status-badge ${run.status}`;
   elements.time.textContent = formatDate(run.archive?.archived_at);
   elements.meta.textContent = `Seed ${experiment.seed} · ${run.archive?.simulation_id ?? "unknown simulation"}`;
 
   const progress = run.progress;
+  const writeDone = progress?.completed_writes ?? progress?.completed_rounds;
+  const writeTotal = progress?.total_writes ?? progress?.total_rounds;
   const metrics = [
     [run.agents?.length ?? 0, "Agents"],
     [run.threads?.length ?? 0, "Threads"],
     [run.summary?.memory_count ?? run.memories?.length ?? 0, "Memories"],
     [
-      progress
-        ? `${progress.completed_rounds}/${progress.total_rounds}`
+      Number.isFinite(writeDone) && Number.isFinite(writeTotal)
+        ? `${writeDone}/${writeTotal}`
         : topics.length,
-      progress ? "Turns complete" : "Topics",
+      Number.isFinite(writeDone) ? "Writes" : "Topics",
     ],
   ];
   elements.summary.textContent = "";
@@ -189,6 +195,16 @@ function renderSelectedRun() {
   });
 
   elements.tabs.textContent = "";
+  const allTab = document.createElement("button");
+  allTab.type = "button";
+  allTab.role = "tab";
+  allTab.className = `topic-tab${state.topic == null ? " active" : ""}`;
+  allTab.textContent = "All";
+  allTab.addEventListener("click", () => {
+    state.topic = null;
+    renderSelectedRun();
+  });
+  elements.tabs.append(allTab);
   topics.forEach((topic) => {
     const button = document.createElement("button");
     button.type = "button";
@@ -208,13 +224,25 @@ function renderSelectedRun() {
     const label = document.createElement("strong");
     label.textContent = topic.label;
     elements.context.append(label);
+  } else {
+    const label = document.createElement("strong");
+    label.textContent = "All issues";
+    const note = document.createElement("span");
+    note.textContent = "Threads from every issue, ordered by forum time.";
+    elements.context.append(label, note);
   }
 
-  const threads = (run.threads ?? []).filter((thread) => thread.issue === state.topic);
-  renderThreads(threads, agents);
+  const threads = (run.threads ?? [])
+    .filter((thread) => state.topic == null || thread.issue === state.topic)
+    .slice()
+    .sort(compareForumTime);
+  const scroller = document.querySelector("#main-content");
+  const scrollTop = scroller?.scrollTop ?? 0;
+  renderThreads(threads, agents, topics);
+  if (scroller) scroller.scrollTop = scrollTop;
 }
 
-function renderThreads(threads, agents) {
+function renderThreads(threads, agents, topics) {
   elements.threads.textContent = "";
   if (!threads.length) {
     const empty = document.createElement("div");
@@ -223,12 +251,14 @@ function renderThreads(threads, agents) {
     elements.threads.append(empty);
     return;
   }
+  const labels = new Map((topics ?? []).map((topic) => [topic.slug, topic.label]));
   threads.forEach((thread, index) => {
     const section = document.createElement("article");
     section.className = "thread";
     const number = document.createElement("p");
     number.className = "thread-number";
-    number.textContent = `Thread ${index + 1}`;
+    const issue = labels.get(thread.issue) || thread.issue;
+    number.textContent = `Thread ${index + 1} · ${issue} · ${formatForumMinute(thread.root?.forum_minute)}`;
     section.append(number, commentCard(thread.root, agents, true));
 
     const children = new Map();
@@ -237,6 +267,7 @@ function renderThreads(threads, agents) {
       bucket.push(comment);
       children.set(comment.parent_id, bucket);
     });
+    for (const bucket of children.values()) bucket.sort(compareForumTime);
     const replies = document.createElement("div");
     replies.className = "reply-stack";
     appendReplies(thread.root.id, replies, children, agents);
@@ -269,6 +300,10 @@ function commentCard(comment, agents, isRoot) {
   badge.className = `group-badge ${group.startsWith("liberal") ? "liberal" : "conservative"}`;
   badge.textContent = group.replaceAll("_", " ");
   head.append(author, badge);
+  const clock = document.createElement("span");
+  clock.className = "forum-time";
+  clock.textContent = formatForumMinute(comment.forum_minute);
+  head.append(clock);
   if (elements.stance.checked && Number.isFinite(comment.stance)) {
     const stance = document.createElement("span");
     stance.className = "stance";
@@ -286,6 +321,20 @@ function formatDate(value) {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
+}
+
+function formatForumMinute(value) {
+  const minute = Number(value);
+  if (!Number.isFinite(minute)) return "t+0 min";
+  return `t+${minute} min`;
+}
+
+function compareForumTime(left, right) {
+  const root = left.root ?? left;
+  const other = right.root ?? right;
+  const delta = (root.forum_minute ?? 0) - (other.forum_minute ?? 0);
+  if (delta !== 0) return delta;
+  return String(root.id ?? "").localeCompare(String(other.id ?? ""));
 }
 
 elements.search.addEventListener("input", (event) => {
