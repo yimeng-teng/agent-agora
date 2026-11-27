@@ -1,0 +1,21 @@
+{
+  "name": "formal_f3_balanced",
+  "population": {
+    "liberal_moderate": 4,
+    "liberal_extreme": 4,
+    "conservative_moderate": 4,
+    "conservative_extreme": 4
+  },
+  "profile_generation": {
+    "backend": "template",
+    "cces_path": "data/ces25_complete.csv.gz"
+  },
+  "issues": [
+    "government_assistance",
+    "business_regulation",
+    "religion_and_government",
+    "abortion_rights",
+    "immigration",
+    "same_sex_marriage"
+  ]
+}

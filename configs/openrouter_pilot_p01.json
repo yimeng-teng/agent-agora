@@ -50,7 +50,7 @@
   "replies_per_round": 3,
   "max_posts": 6,
   "total_writes": 30,
-  "parallelism": 2,
+  "parallelism": 8,
   "reflection_threshold": 4,
   "output_root": "outputs/02_pilot_run"
 }

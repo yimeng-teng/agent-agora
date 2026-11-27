@@ -45,7 +45,7 @@ class DiscussionEngine:
         *,
         max_posts: int,
         total_writes: int,
-        parallelism: int = 2,
+        parallelism: int = 8,
         threads: list[Thread] | None = None,
         should_pause: Callable[[], bool] | None = None,
         pause_after_writes: int | None = None,

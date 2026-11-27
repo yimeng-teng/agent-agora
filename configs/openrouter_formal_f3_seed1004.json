@@ -1,0 +1,56 @@
+{
+  "name": "formal_f3_balanced",
+  "seed": 1004,
+  "population": {
+    "liberal_moderate": 4,
+    "liberal_extreme": 4,
+    "conservative_moderate": 4,
+    "conservative_extreme": 4
+  },
+  "profile_generation": {
+    "backend": "template",
+    "seed": 1004,
+    "cces_path": "data/ces25_complete.csv.gz",
+    "agents_file": "outputs/formal_run_tmp/formal_profiles/f3_balanced_seed1004.json"
+  },
+  "discussion_generation": {
+    "backend": "openrouter",
+    "temperature": 0.2,
+    "seed": 1004,
+    "reasoning_effort": "none",
+    "limits": {
+      "post_target_tokens": 140,
+      "post_max_tokens": 180,
+      "reply_target_tokens": 90,
+      "reply_max_tokens": 120,
+      "reflection_target_tokens": 140,
+      "reflection_max_tokens": 180
+    }
+  },
+  "stance_measurement": {
+    "backend": "labse",
+    "model": "sentence-transformers/LaBSE",
+    "anchor_file": "configs/ideological_anchors.json",
+    "anchor_sha256": "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18",
+    "device": "cuda",
+    "cache_dir": "models/sentence-transformers",
+    "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+    "local_files_only": true,
+    "before_file": "outputs/formal_run_tmp/formal_stances/f3_balanced_seed1004.csv"
+  },
+  "issues": [
+    "government_assistance",
+    "business_regulation",
+    "religion_and_government",
+    "abortion_rights",
+    "immigration",
+    "same_sex_marriage"
+  ],
+  "rounds_per_issue": 2,
+  "replies_per_round": 8,
+  "max_posts": 12,
+  "total_writes": 108,
+  "parallelism": 12,
+  "reflection_threshold": 4,
+  "output_root": "outputs/03_formal_run"
+}
