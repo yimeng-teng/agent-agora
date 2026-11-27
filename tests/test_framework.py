@@ -8,13 +8,19 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-from agent_agora.discussion import DiscussionEngine, DeterministicOpinionUpdater
+from agent_agora.discussion import (
+    DiscussionEngine,
+    DeterministicOpinionUpdater,
+    format_participation_view,
+    participation_foci,
+    visible_comment_ids,
+)
 from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.memory import InMemoryMemoryService
 from agent_agora.environment import load_env_file
 from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
-from agent_agora.domain import OpinionOutcome, PoliticalGroup, TOPICS, get_topic
+from agent_agora.domain import Comment, OpinionOutcome, PoliticalGroup, Thread, TOPICS, get_topic
 from agent_agora.llm import (
     CompletionResponse,
     CompletionTokenLimitError,
@@ -277,6 +283,76 @@ class DiscussionEngineTests(unittest.TestCase):
             self.assertNotEqual(previous, current)
 
 
+def _comment(
+    comment_id: str,
+    author: str,
+    minute: int,
+    parent_id: str | None = None,
+    *,
+    thread_id: str = "t1",
+    issue: str = "immigration",
+) -> Comment:
+    return Comment(
+        id=comment_id,
+        thread_id=thread_id,
+        author_id=author,
+        issue=issue,
+        text=comment_id,
+        stance=0.0,
+        parent_id=parent_id,
+        forum_minute=minute,
+    )
+
+
+class ParticipationViewTests(unittest.TestCase):
+    def test_windows_follow_latest_node_on_each_chain(self):
+        root = _comment("r", "alice", 0)
+        a = _comment("a", "bob", 1, "r")
+        b = _comment("b", "alice", 2, "a")
+        c = _comment("c", "carol", 3, "b")
+        d = _comment("d", "dave", 4, "a")
+        e = _comment("e", "alice", 5, "r")
+        other_root = _comment("x", "alice", 0, thread_id="t2", issue="abortion_rights")
+        other_reply = _comment(
+            "y", "carol", 1, "x", thread_id="t2", issue="abortion_rights"
+        )
+        threads = [
+            Thread(id="t1", issue="immigration", root=root, comments=[a, b, c, d, e]),
+            Thread(id="t2", issue="abortion_rights", root=other_root, comments=[other_reply]),
+        ]
+        names = {"alice": "Alice", "bob": "Bob", "carol": "Carol"}
+
+        foci = {comment.id for comment in participation_foci(threads, "alice")}
+        self.assertEqual(foci, {"b", "e", "x"})
+        self.assertEqual(
+            visible_comment_ids(threads, "alice"), {"r", "a", "b", "c", "e", "x", "y"}
+        )
+
+        text = format_participation_view(threads, "alice", names)
+        self.assertIn("Alice: b", text)
+        self.assertIn("Carol: c", text)
+        self.assertIn("Alice: e", text)
+        self.assertIn("thread=t2", text)
+        self.assertNotIn("dave", text)
+
+        immigration = format_participation_view(
+            threads, "alice", names, issue="immigration"
+        )
+        self.assertIn("thread=t1", immigration)
+        self.assertNotIn("thread=t2", immigration)
+        self.assertNotIn("Alice: x", immigration)
+
+    def test_earlier_post_on_same_chain_is_not_a_second_focus(self):
+        root = _comment("r", "alice", 0)
+        child = _comment("k", "alice", 2, "r")
+        under = _comment("u", "bob", 3, "k")
+        threads = [Thread(id="t1", issue="immigration", root=root, comments=[child, under])]
+        self.assertEqual(
+            [comment.id for comment in participation_foci(threads, "alice")], ["k"]
+        )
+        self.assertEqual(visible_comment_ids(threads, "alice"), {"r", "k", "u"})
+
+
 class MeasurementTests(unittest.TestCase):
     class FakeEmbedder:
         def __init__(self, vectors):
@@ -295,8 +371,8 @@ class MeasurementTests(unittest.TestCase):
         calls = []
 
         class Model:
-            def answer_stance_question(self, agent, asked_topic):
-                calls.append((agent.id, asked_topic.slug))
+            def answer_stance_question(self, agent, asked_topic, forum_text=""):
+                calls.append((agent.id, asked_topic.slug, forum_text))
                 return f"statement for {agent.id}"
 
         class Scorer:
@@ -561,6 +637,18 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("do not insult, mock, or personally attack other people", prompt)
         self.assertIn("Speak from this person's own circumstances in the Profile", prompt)
         self.assertIn("A direct claim plus one reason is enough", prompt)
+        self.assertNotIn("Forum threads you participated in:", prompt)
+
+    def test_stance_prompt_after_discussion_includes_participation_windows(self):
+        prompt = build_stance_prompt(
+            self.agent,
+            self.topic,
+            forum_text="Issue: immigration  thread=t1\n[09:00] Alice: hello",
+        )
+        self.assertIn("Forum threads you participated in:", prompt)
+        self.assertIn("[09:00] Alice: hello", prompt)
+        self.assertIn("Treat the assigned calibration as this person's prior", prompt)
+        self.assertNotIn("Do not default to the center", prompt)
 
     def test_stance_prompt_calibrates_extreme_group_to_issue_anchor(self):
         self.agent.group = PoliticalGroup.CONSERVATIVE_EXTREME

@@ -10,8 +10,12 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
 
-from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
-from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
+from ..discussion import (
+    DeterministicOpinionUpdater,
+    DiscussionEngine,
+    format_participation_view,
+)
+from ..domain import Agent, Comment, DiscussionTopic, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
 from ..measurement.checkpoint import flatten_csv_text
@@ -318,6 +322,7 @@ class ExperimentRunner:
             model,
             scorer,
             "after",
+            threads=all_threads,
             on_item=lambda item: emit(
                 "after",
                 "LaBSE scoring"
@@ -552,12 +557,22 @@ class ExperimentRunner:
         scorer,
         phase: str,
         on_item: Callable[[dict[str, Any]], None] | None = None,
+        threads: list[Thread] | None = None,
     ) -> dict[str, dict[str, dict[str, Any]]]:
         statement_model = (
             model
             if scorer.requires_generated_statement
             else DeterministicLanguageModel()
         )
+        forum_text_for = None
+        if threads:
+            names = {agent.id: agent.display_name for agent in agents}
+
+            def forum_text_for(agent: Agent, topic: DiscussionTopic) -> str:
+                return format_participation_view(
+                    threads, agent.id, names, issue=topic.slug
+                )
+
         return measure_agent_stances(
             agents,
             self.topics,
@@ -565,6 +580,7 @@ class ExperimentRunner:
             scorer,
             checkpoint_csv=self._stance_checkpoint_path(phase),
             on_progress=on_item,
+            forum_text_for=forum_text_for,
         )
 
     def _stance_checkpoint_path(self, phase: str) -> Path | None:

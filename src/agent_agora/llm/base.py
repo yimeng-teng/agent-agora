@@ -20,7 +20,9 @@ class LanguageModel(Protocol):
         parent_author: str = "",
     ) -> str: ...
 
-    def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str: ...
+    def answer_stance_question(
+        self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""
+    ) -> str: ...
 
     def choose_action(
         self,

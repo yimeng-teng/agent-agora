@@ -153,21 +153,76 @@ def build_stance_prompt(
     agent: Agent,
     topic: DiscussionTopic,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+    forum_text: str = "",
 ) -> str:
     """Ask the same open-ended issue question before and after discussion."""
 
     calibration = _position_calibration(agent, topic)
+    forum = forum_text.strip()
+    if forum:
+        discussion_block = f"""You have just finished reading the forum threads you took part in on this issue. Each tree is one participation window: the path from that thread's root to your latest comment on that chain, plus the whole subtree below that comment. You did not see other issues, other branches, or threads you never posted in. Quote or react only to comments printed below; do not invent posts.
 
-    return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. When the profile contains no issue-specific evidence, follow the assigned stance calibration below. Do not default to the center.
+Treat the assigned calibration as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
 
+Forum threads you participated in:
+{forum}
+"""
+        follow = (
+            "A gentle Voice changes delivery, not whether a real shift is warranted. "
+            "Rough, informal argument is allowed, including imperfect everyday logic, "
+            "but the main policy claim must remain clear. This answer has no interlocutor: "
+            "do not insult, mock, or personally attack other people."
+        )
+        intensity = (
+            "For an extreme prior, start with a clear policy direction; only qualify or "
+            "move if the printed discussion actually warrants it. For a moderate prior, "
+            "still choose a direction clearly; at most one bounded scope qualification is "
+            "allowed."
+        )
+        check = (
+            "Speak from this person's own circumstances in the Profile. A direct claim plus "
+            "one reason is enough. Do not invent extra biographical details that contradict "
+            "known facts. If the discussion did not give a reason to move, stay consistent "
+            "with the assigned calibration."
+        )
+    else:
+        discussion_block = (
+            "When the profile contains no issue-specific evidence, follow the assigned "
+            "stance calibration below. Do not default to the center.\n"
+        )
+        follow = (
+            "Follow the assigned calibration for direction, intensity, and conditionality. "
+            "A gentle Voice changes delivery, not the assigned policy position or intensity. "
+            "Rough, informal argument is allowed, including imperfect everyday logic, but "
+            "the main policy claim must remain clear and consistent with the calibration. "
+            "This answer has no interlocutor: do not insult, mock, or personally attack other people."
+        )
+        intensity = (
+            "For an extreme calibration, commit to the target policy direction in the first "
+            "sentence, use unequivocal wording, and defend it without volunteering a "
+            "compromise, opposing example, or uncertainty. For a moderate calibration, still "
+            "choose the target direction clearly; at most one bounded scope qualification "
+            "is allowed."
+        )
+        check = (
+            "Speak from this person's own circumstances in the Profile. A direct claim plus "
+            "one reason is enough. Do not invent extra biographical details that contradict "
+            "known facts, or use a story to soften or reverse the assigned calibration. "
+            "Before answering, silently check that the direction, intensity, and "
+            "conditionality match the assigned calibration and remove habitual phrases such "
+            'as "maybe I\'m wrong," "both sides," "middle ground," or "I\'m still sorting it '
+            'out" when the calibration is extreme.'
+        )
+
+    return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
 Assigned stance calibration:
 {calibration}
 
-Follow the assigned calibration for direction, intensity, and conditionality. A gentle Voice changes delivery, not the assigned policy position or intensity. Rough, informal argument is allowed, including imperfect everyday logic, but the main policy claim must remain clear and consistent with the calibration. This answer has no interlocutor: do not insult, mock, or personally attack other people.
+{follow}
 
-For an extreme calibration, commit to the target policy direction in the first sentence, use unequivocal wording, and defend it without volunteering a compromise, opposing example, or uncertainty. For a moderate calibration, still choose the target direction clearly; at most one bounded scope qualification is allowed.
+{intensity}
 
-Speak from this person's own circumstances in the Profile. A direct claim plus one reason is enough. Do not invent extra biographical details that contradict known facts, or use a story to soften or reverse the assigned calibration. Before answering, silently check that the direction, intensity, and conditionality match the assigned calibration and remove habitual phrases such as "maybe I'm wrong," "both sides," "middle ground," or "I'm still sorting it out" when the calibration is extreme.
+{check}
 
 State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 

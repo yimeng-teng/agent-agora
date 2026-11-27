@@ -44,11 +44,14 @@ class DeterministicLanguageModel:
             return replies[0]
         return legal_actions[0]
 
-    def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
+    def answer_stance_question(
+        self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""
+    ) -> str:
         score = agent.stance_for(topic.slug)
+        extra = " After reading threads I joined." if forum_text.strip() else ""
         return (
             f"Question: {topic.stance_question} "
-            f"I hold {self._position(score)} [stance={score:.6f}]"
+            f"I hold {self._position(score)} [stance={score:.6f}]{extra}"
         )
 
     @staticmethod

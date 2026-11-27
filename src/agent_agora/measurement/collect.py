@@ -18,6 +18,7 @@ def measure_agent_stances(
     *,
     checkpoint_csv: Path | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
+    forum_text_for: Callable[[Agent, DiscussionTopic], str] | None = None,
 ) -> dict[str, dict[str, dict[str, Any]]]:
     """Generate stance statements (resumable) then batch-score them."""
     expected = [(agent.id, topic.slug) for agent in agents for topic in topics]
@@ -43,7 +44,12 @@ def measure_agent_stances(
             key = (agent.id, topic.slug)
             if key in statements:
                 continue
-            statement = flatten_csv_text(model.answer_stance_question(agent, topic))
+            forum_text = (
+                forum_text_for(agent, topic) if forum_text_for is not None else ""
+            )
+            statement = flatten_csv_text(
+                model.answer_stance_question(agent, topic, forum_text=forum_text)
+            )
             statements[key] = statement
             rows.append({"id": agent.id, "issue": topic.slug, "statement": statement})
             if checkpoint_csv is not None:

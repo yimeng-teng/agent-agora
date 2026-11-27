@@ -119,10 +119,14 @@ class PromptedDiscussionModel:
             agent=agent,
         )
 
-    def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str:
+    def answer_stance_question(
+        self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""
+    ) -> str:
         return self._complete(
             "stance",
-            lambda limits: build_stance_prompt(agent, topic, limits),
+            lambda limits: build_stance_prompt(
+                agent, topic, limits, forum_text=forum_text
+            ),
             agent=agent,
         )
 
