@@ -733,6 +733,7 @@ def _comment_from_dict(item: dict[str, Any]) -> Comment:
         text=item["text"],
         stance=float(item["stance"]),
         parent_id=item.get("parent_id"),
+        forum_minute=int(item.get("forum_minute", 0)),
     )
 
 

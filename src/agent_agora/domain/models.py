@@ -69,6 +69,7 @@ class Comment:
     text: str
     stance: float
     parent_id: str | None = None
+    forum_minute: int = 0
 
 
 @dataclass(slots=True)
