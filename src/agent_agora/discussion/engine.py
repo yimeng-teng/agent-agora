@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import math
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -64,7 +65,9 @@ class DiscussionEngine:
         writes_this = 0
         while writes < total_writes:
             remaining = total_writes - writes
-            legal = self._legal_actions(topics, threads, max_posts, remaining)
+            legal = self._legal_actions(
+                topics, threads, max_posts, remaining, total_writes, writes
+            )
             if not legal:
                 break
             k = min(parallelism, remaining, len(agents))
@@ -77,7 +80,7 @@ class DiscussionEngine:
             catalog = _catalog(threads, names)
             choices = self._choose_parallel(actors, legal, catalog)
             planned = self._resolve_choices(
-                choices, topics, threads, max_posts, remaining
+                choices, topics, threads, max_posts, remaining, total_writes, writes
             )
             if not planned:
                 break
@@ -229,6 +232,8 @@ class DiscussionEngine:
         threads: list[Thread],
         max_posts: int,
         remaining: int,
+        total_writes: int,
+        writes_done: int,
     ) -> list[tuple[Agent, ForumAction]]:
         reserved_posts = 0
         planned: list[tuple[Agent, ForumAction]] = []
@@ -237,7 +242,13 @@ class DiscussionEngine:
             if slots_left <= 0:
                 break
             legal = self._legal_actions(
-                topics, threads, max_posts, slots_left, reserved_posts=reserved_posts
+                topics,
+                threads,
+                max_posts,
+                slots_left,
+                total_writes,
+                writes_done + len(planned),
+                reserved_posts=reserved_posts,
             )
             if action is None or action not in legal:
                 action = self.rng.choice(legal) if legal else None
@@ -254,11 +265,16 @@ class DiscussionEngine:
         threads: list[Thread],
         max_posts: int,
         remaining_writes: int,
+        total_writes: int,
+        writes_done: int,
         reserved_posts: int = 0,
     ) -> list[ForumAction]:
         posts_done = len(threads) + reserved_posts
         posts_left = max(0, max_posts - posts_done)
-        force_post = posts_left > 0 and remaining_writes <= posts_left
+        force_post = posts_left > 0 and (
+            remaining_writes <= posts_left
+            or posts_done < math.ceil((writes_done + 1) * max_posts / total_writes)
+        )
         actions: list[ForumAction] = []
         if posts_left > 0:
             actions.extend(ForumAction("post", topic.slug) for topic in topics)

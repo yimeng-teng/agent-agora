@@ -335,10 +335,20 @@ function formatDate(value) {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
+function forumStart(run) {
+  const raw = run?.archive?.archived_at;
+  const date = raw ? new Date(raw) : new Date();
+  if (Number.isNaN(date.valueOf())) date.setTime(Date.now());
+  date.setHours(9, 0, 0, 0);
+  return date;
+}
+
 function formatForumMinute(value) {
   const minute = Number(value);
-  if (!Number.isFinite(minute)) return "t+0 min";
-  return `t+${minute} min`;
+  const offset = Number.isFinite(minute) ? minute : 0;
+  const date = new Date(forumStart(state.selectedRun).getTime() + offset * 60_000);
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
 function compareForumTime(left, right) {

@@ -512,6 +512,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Do not automatically soften a position", prompt)
         self.assertIn("not like a survey report", prompt)
         self.assertIn('Do not mechanically begin with "I believe"', prompt)
+        self.assertIn("I hear you on", prompt)
         self.assertIn("Everyday rough reasoning is allowed", prompt)
         self.assertIn("Do not add slurs, threats, or calls to violence", prompt)
 

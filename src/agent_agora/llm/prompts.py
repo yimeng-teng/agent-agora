@@ -128,7 +128,7 @@ def build_reply_prompt(
 ) -> str:
     parent_name = parent_author or "the parent commenter"
     own_name = agent.display_name
-    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
+    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Do not open with a stock acknowledgement. Return only the reply text.
 
 Assigned stance calibration:
 {_position_calibration(agent, topic)}
@@ -196,7 +196,7 @@ def build_choice_prompt(
     visible = "\n".join(_catalog_line(item) for item in catalog) or "None yet."
     return f"""Choose exactly one legal action. Aim for no more than {limits.choice_target_tokens} tokens and never exceed {limits.choice_max_tokens} tokens.
 
-Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. Authors are shown by the names other participants see. Do not invent ids or issues.
+Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. If some issues still have no thread, prefer starting one instead of stacking another reply on the busiest thread. Authors are shown by the names other participants see. Do not invent ids or issues.
 
 Profile:
 {_profile_context(agent)}
@@ -251,9 +251,18 @@ def _catalog_line(item: Mapping[str, Any]) -> str:
     author = item.get("author") or item.get("author_id")
     return (
         f"- id={item.get('id')} issue={item.get('issue')} "
-        f"author={author} t={item.get('forum_minute', 0)}min "
+        f"author={author} time={_catalog_clock(item.get('forum_minute', 0))} "
         f"parent={parent} :: {snippet}"
     )
+
+
+def _catalog_clock(forum_minute: Any) -> str:
+    try:
+        minute = int(forum_minute)
+    except (TypeError, ValueError):
+        minute = 0
+    hours, mins = divmod(9 * 60 + max(0, minute), 60)
+    return f"{hours % 24:02d}:{mins:02d}"
 
 
 def _shared_style_instructions() -> str:
@@ -261,8 +270,10 @@ def _shared_style_instructions() -> str:
         'Write like an ordinary person speaking or posting casually, not like a survey '
         'report, policy memo, campaign platform, or polished assistant response. Vary '
         'sentence openings. Do not mechanically begin with "I believe" or "I think," '
-        'and do not force "For example." Contractions, fragments, repetition, rhetorical '
-        "questions, slang, and emphatic wording are allowed when they fit the Voice. "
+        '"I hear you on," "I see your point," "that\'s a fair point," or "you make a '
+        'good point," and do not force "For example." Contractions, fragments, '
+        "repetition, rhetorical questions, slang, and emphatic wording are allowed "
+        "when they fit the Voice. "
         "Emotion is allowed, including frustration, sarcasm, moral heat, impatience, or "
         "satisfaction. Everyday rough reasoning is allowed, such as overgeneralizing, "
         "skipping a step, or talking past a distinction, so long as the main claim stays "
