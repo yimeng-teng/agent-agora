@@ -40,6 +40,10 @@ class Agent:
     profile: dict[str, Any]
     stances: dict[str, float]
 
+    @property
+    def display_name(self) -> str:
+        return str(self.profile.get("display_name") or self.username)
+
     def stance_for(self, issue: str) -> float:
         """Discussion-only numeric stance. Empty until a run fills it."""
         if issue not in self.stances:

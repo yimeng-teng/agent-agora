@@ -104,11 +104,17 @@ class PromptedDiscussionModel:
         topic: DiscussionTopic,
         parent_text: str,
         memories: list[MemoryRecord],
+        parent_author: str = "",
     ) -> str:
         return self._complete(
             "reply",
             lambda limits: build_reply_prompt(
-                agent, topic, parent_text, memories, limits
+                agent,
+                topic,
+                parent_text,
+                memories,
+                limits,
+                parent_author=parent_author,
             ),
             agent=agent,
         )

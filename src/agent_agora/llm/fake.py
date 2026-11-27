@@ -23,6 +23,7 @@ class DeterministicLanguageModel:
         topic: DiscussionTopic,
         parent_text: str,
         memories: list[MemoryRecord],
+        parent_author: str = "",
     ) -> str:
         recalled = " I considered earlier discussion." if memories else ""
         return (

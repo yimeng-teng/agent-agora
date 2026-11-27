@@ -124,7 +124,10 @@ def build_reply_prompt(
     parent_text: str,
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+    parent_author: str = "",
 ) -> str:
+    parent_name = parent_author or "the parent commenter"
+    own_name = agent.display_name
     return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
 
 Assigned stance calibration:
@@ -132,12 +135,14 @@ Assigned stance calibration:
 
 Follow the assigned calibration for direction, intensity, and conditionality. You may criticize, mock, or personally attack the parent commenter in ordinary online-forum ways when that fits the Voice and intensity. Do not use slurs or threats. A moderate speaker may concede a bounded special case in the parent comment without switching sides. An extreme speaker should not treat the parent's example as a reason to qualify the principle.
 
+The parent comment is from {parent_name}. You are {own_name}. Quote or paraphrase only what {parent_name} wrote. Do not treat their words as something you said, and do not invent a different speaker.
+
 Profile:
 {_profile_context(agent)}
 
 Issue: {topic.label}
 
-Parent comment:
+Parent comment by {parent_name}:
 {parent_text}
 
 Relevant memories:
@@ -191,7 +196,7 @@ def build_choice_prompt(
     visible = "\n".join(_catalog_line(item) for item in catalog) or "None yet."
     return f"""Choose exactly one legal action. Aim for no more than {limits.choice_target_tokens} tokens and never exceed {limits.choice_max_tokens} tokens.
 
-Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. Do not invent ids or issues.
+Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. Authors are shown by the names other participants see. Do not invent ids or issues.
 
 Profile:
 {_profile_context(agent)}
@@ -243,9 +248,10 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 def _catalog_line(item: Mapping[str, Any]) -> str:
     snippet = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()[:160]
     parent = item.get("parent_id") or "root"
+    author = item.get("author") or item.get("author_id")
     return (
         f"- id={item.get('id')} issue={item.get('issue')} "
-        f"author={item.get('author_id')} t={item.get('forum_minute', 0)}min "
+        f"author={author} t={item.get('forum_minute', 0)}min "
         f"parent={parent} :: {snippet}"
     )
 
@@ -290,7 +296,7 @@ def _position_calibration(agent: Agent, topic: DiscussionTopic) -> str:
 
 def _profile_context(agent: Agent) -> str:
     profile = agent.profile
-    name = str(profile.get("display_name") or agent.username)
+    name = agent.display_name
     header = ", ".join(
         part
         for part in (

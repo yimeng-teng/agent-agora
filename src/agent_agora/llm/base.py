@@ -17,6 +17,7 @@ class LanguageModel(Protocol):
         topic: DiscussionTopic,
         parent_text: str,
         memories: list[MemoryRecord],
+        parent_author: str = "",
     ) -> str: ...
 
     def answer_stance_question(self, agent: Agent, topic: DiscussionTopic) -> str: ...

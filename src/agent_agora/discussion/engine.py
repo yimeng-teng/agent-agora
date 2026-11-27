@@ -60,6 +60,7 @@ class DiscussionEngine:
         comments = _all_comments(threads)
         writes = len(comments)
         next_minute = (max(comment.forum_minute for comment in comments) + 1) if comments else 0
+        names = {agent.id: agent.display_name for agent in agents}
         writes_this = 0
         while writes < total_writes:
             remaining = total_writes - writes
@@ -73,16 +74,18 @@ class DiscussionEngine:
                     return threads, True
                 k = min(k, left)
             actors = self.rng.sample(agents, k=k)
-            catalog = _catalog(threads)
+            catalog = _catalog(threads, names)
             choices = self._choose_parallel(actors, legal, catalog)
             planned = self._resolve_choices(
                 choices, topics, threads, max_posts, remaining
             )
             if not planned:
                 break
-            texts = self._generate_parallel(planned, topic_by_slug, threads)
+            texts = self._generate_parallel(planned, topic_by_slug, threads, names)
             for (agent, action), text in zip(planned, texts, strict=True):
-                self._commit(threads, agent, action, text, next_minute, topic_by_slug)
+                self._commit(
+                    threads, agent, action, text, next_minute, topic_by_slug, names
+                )
                 next_minute += 1
                 writes += 1
                 writes_this += 1
@@ -125,6 +128,7 @@ class DiscussionEngine:
         issue = topic.slug
         author = self._choose_root_author(agents, exclude_author_id)
         thread_id = f"{issue}_thread_{round_index + 1:02d}"
+        names = {agent.id: agent.display_name for agent in agents}
         root_text = self.model.write_post(
             author, topic, self.memory.retrieve(author, issue, topic.label)
         )
@@ -137,7 +141,7 @@ class DiscussionEngine:
             stance=author.stance_for(issue),
         )
         thread = Thread(id=thread_id, issue=issue, root=root)
-        self._remember(author, root, "authored_post")
+        self._remember(author, root, "authored_post", names)
         self._notify(
             "post",
             {"agent_id": author.id, "issue": issue, "thread_id": thread_id, "thread": thread},
@@ -147,20 +151,23 @@ class DiscussionEngine:
         parent = root
         for agent in respondents:
             encountered_stance = parent.stance
-            self._remember(agent, parent, "observed_comment")
+            self._remember(agent, parent, "observed_comment", names)
             self.updater.update(agent, issue, encountered_stance)
             memories = self.memory.retrieve(agent, issue, parent.text)
+            parent_author = names.get(parent.author_id, parent.author_id)
             reply = Comment(
                 id=f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
                 thread_id=thread_id,
                 author_id=agent.id,
                 issue=issue,
-                text=self.model.write_reply(agent, topic, parent.text, memories),
+                text=self.model.write_reply(
+                    agent, topic, parent.text, memories, parent_author=parent_author
+                ),
                 stance=agent.stance_for(issue),
                 parent_id=parent.id,
             )
             thread.add(reply)
-            self._remember(agent, reply, "authored_reply")
+            self._remember(agent, reply, "authored_reply", names)
             self._notify(
                 "reply",
                 {
@@ -195,6 +202,7 @@ class DiscussionEngine:
         planned: Sequence[tuple[Agent, ForumAction]],
         topic_by_slug: dict[str, DiscussionTopic],
         threads: list[Thread],
+        names: dict[str, str],
     ) -> list[str]:
         def generate(item: tuple[Agent, ForumAction]) -> str:
             agent, action = item
@@ -204,7 +212,10 @@ class DiscussionEngine:
                 return self.model.write_post(agent, topic, memories)
             parent = self._locate(threads, action.comment_id)[1]
             memories = self.memory.retrieve(agent, action.issue, parent.text)
-            return self.model.write_reply(agent, topic, parent.text, memories)
+            parent_author = names.get(parent.author_id, parent.author_id)
+            return self.model.write_reply(
+                agent, topic, parent.text, memories, parent_author=parent_author
+            )
 
         if len(planned) == 1:
             return [generate(planned[0])]
@@ -272,6 +283,7 @@ class DiscussionEngine:
         text: str,
         forum_minute: int,
         topic_by_slug: dict[str, DiscussionTopic],
+        names: dict[str, str],
     ) -> None:
         if action.kind == "post":
             topic = topic_by_slug[action.issue]
@@ -288,7 +300,7 @@ class DiscussionEngine:
             )
             thread = Thread(id=thread_id, issue=action.issue, root=root)
             threads.append(thread)
-            self._remember(agent, root, "authored_post")
+            self._remember(agent, root, "authored_post", names)
             self._notify(
                 "post",
                 {
@@ -301,7 +313,7 @@ class DiscussionEngine:
             return
 
         thread, parent = self._locate(threads, action.comment_id)
-        self._remember(agent, parent, "observed_comment")
+        self._remember(agent, parent, "observed_comment", names)
         self.updater.update(agent, parent.issue, parent.stance)
         reply = Comment(
             id=f"{thread.id}_c{forum_minute:04d}",
@@ -314,7 +326,7 @@ class DiscussionEngine:
             forum_minute=forum_minute,
         )
         thread.add(reply)
-        self._remember(agent, reply, "authored_reply")
+        self._remember(agent, reply, "authored_reply", names)
         self._notify(
             "reply",
             {
@@ -353,17 +365,32 @@ class DiscussionEngine:
         if self.on_event is not None:
             self.on_event(kind, payload)
 
-    def _remember(self, agent: Agent, comment: Comment, kind: str) -> None:
+    def _remember(
+        self,
+        agent: Agent,
+        comment: Comment,
+        kind: str,
+        names: dict[str, str],
+    ) -> None:
+        speaker = names.get(comment.author_id, comment.author_id)
+        if comment.author_id == agent.id:
+            labeled = f"I wrote: {comment.text}"
+        else:
+            labeled = f"{speaker} wrote: {comment.text}"
         self.memory.add(
             MemoryRecord(
                 id=f"{agent.id}_{comment.id}_{kind}",
                 agent_id=agent.id,
                 issue=comment.issue,
                 kind=kind,
-                text=comment.text,
+                text=labeled,
                 stance=comment.stance,
                 importance=0.8 if kind == "observed_comment" else 0.6,
-                metadata={"comment_id": comment.id, "author_id": comment.author_id},
+                metadata={
+                    "comment_id": comment.id,
+                    "author_id": comment.author_id,
+                    "author": speaker,
+                },
             )
         )
 
@@ -383,13 +410,17 @@ def _all_comments(threads: Sequence[Thread]) -> list[Comment]:
     return comments
 
 
-def _catalog(threads: Sequence[Thread]) -> list[dict[str, Any]]:
+def _catalog(
+    threads: Sequence[Thread], names: dict[str, str] | None = None
+) -> list[dict[str, Any]]:
+    names = names or {}
     rows = []
     for comment in _all_comments(threads):
         rows.append(
             {
                 "id": comment.id,
                 "issue": comment.issue,
+                "author": names.get(comment.author_id, comment.author_id),
                 "author_id": comment.author_id,
                 "forum_minute": comment.forum_minute,
                 "parent_id": comment.parent_id,
