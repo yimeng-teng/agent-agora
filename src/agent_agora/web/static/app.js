@@ -16,7 +16,6 @@ const elements = {
   refresh: document.querySelector("#refresh-button"),
   empty: document.querySelector("#empty-state"),
   view: document.querySelector("#run-view"),
-  title: document.querySelector("#run-title"),
   meta: document.querySelector("#run-meta"),
   badge: document.querySelector("#status-badge"),
   time: document.querySelector("#archive-time"),
@@ -115,7 +114,6 @@ async function selectRun(run, { keepTopic = false } = {}) {
   elements.empty.classList.add("hidden");
   elements.view.classList.remove("hidden");
   if (!keepTopic) {
-    elements.title.textContent = "Loading…";
     elements.threads.textContent = "";
   }
   const response = await fetch(
@@ -123,7 +121,7 @@ async function selectRun(run, { keepTopic = false } = {}) {
     { cache: "no-store" }
   );
   if (!response.ok) {
-    elements.title.textContent = "Could not load archive";
+    elements.meta.textContent = "Could not load archive";
     return;
   }
   state.selectedRun = await response.json();
@@ -160,7 +158,6 @@ function renderSelectedRun() {
   const experiment = run.experiment ?? {};
   const agents = new Map((run.agents ?? []).map((agent) => [agent.id, agent]));
   const topics = normalizedTopics(run);
-    elements.title.textContent = experiment.name ?? "Simulation";
   elements.badge.textContent = run.status;
   elements.badge.className = `status-badge ${run.status}`;
   elements.time.textContent = formatDate(run.archive?.archived_at);
@@ -286,20 +283,35 @@ function appendReplies(parentId, container, children, agents) {
   });
 }
 
+function displayName(agent, fallback) {
+  return agent.profile?.display_name || agent.username || fallback;
+}
+
+function nameInitials(name) {
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts.at(-1)[0]).toUpperCase();
+  if (parts[0]) return parts[0].slice(0, 2).toUpperCase();
+  return "?";
+}
+
 function commentCard(comment, agents, isRoot) {
   const agent = agents.get(comment.author_id) ?? {};
   const group = agent.group ?? "unknown";
+  const name = displayName(agent, comment.author_id);
   const card = document.createElement("div");
   card.className = `comment${isRoot ? " root" : ""}`;
   const head = document.createElement("div");
   head.className = "comment-head";
+  const avatar = document.createElement("span");
+  avatar.className = `avatar ${group}`;
+  avatar.textContent = nameInitials(name);
   const author = document.createElement("span");
   author.className = "author";
-  author.textContent = agent.username ?? comment.author_id;
+  author.textContent = name;
   const badge = document.createElement("span");
   badge.className = `group-badge ${group.startsWith("liberal") ? "liberal" : "conservative"}`;
   badge.textContent = group.replaceAll("_", " ");
-  head.append(author, badge);
+  head.append(avatar, author, badge);
   const clock = document.createElement("span");
   clock.className = "forum-time";
   clock.textContent = formatForumMinute(comment.forum_minute);

@@ -9,10 +9,6 @@
   </head>
   <body>
     <header class="topbar">
-      <div>
-        <p class="eyebrow">Simulation archive</p>
-        <h1>Agent Agora</h1>
-      </div>
       <button id="refresh-button" class="secondary-button" type="button">Refresh archives</button>
     </header>
 
@@ -38,14 +34,11 @@
 
         <section id="run-view" class="run-view hidden" aria-live="polite">
           <div class="run-heading">
-            <div>
-              <div class="status-line">
-                <span id="status-badge" class="status-badge"></span>
-                <span id="archive-time" class="archive-time"></span>
-              </div>
-              <h2 id="run-title"></h2>
-              <p id="run-meta" class="run-meta"></p>
+            <div class="status-line">
+              <span id="status-badge" class="status-badge"></span>
+              <span id="archive-time" class="archive-time"></span>
             </div>
+            <p id="run-meta" class="run-meta"></p>
           </div>
           <div id="summary-grid" class="summary-grid"></div>
           <div class="topic-section">
