@@ -48,7 +48,7 @@ def _render_progress(event: dict[str, Any]) -> None:
     total = int(event.get("total_rounds", 0))
     phase = str(event.get("phase", ""))
     message = str(event.get("message", "")).strip()
-    line = f"{_progress_bar(done, total)} {done}/{total} turns  {phase}  {message}"
+    line = f"{_progress_bar(done, total)} {done}/{total} writes  {phase}  {message}"
     print(f"\r{line:<120}", end="", file=sys.stderr, flush=True)
 
 
@@ -84,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         if not pause_requested:
             pause_requested = True
             print(
-                "\npause requested; finishing the current thread before checkpointing...",
+                "\npause requested; finishing the current tick before checkpointing...",
                 file=sys.stderr,
             )
 
@@ -121,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
         archive.clear_live(config)
         progress = execution["progress"]
         print(
-            f"paused after {progress['completed_rounds']}/{progress['total_rounds']} threads"
+            f"paused after {progress['completed_rounds']}/{progress['total_rounds']} writes"
         )
         print(f"checkpoint: {directory}")
         print(f"resume: PYTHONPATH=src python -m agent_agora --resume {directory}")

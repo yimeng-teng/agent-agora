@@ -45,21 +45,33 @@ class DiscussionEngine:
         max_posts: int,
         total_writes: int,
         parallelism: int = 2,
-    ) -> list[Thread]:
+        threads: list[Thread] | None = None,
+        should_pause: Callable[[], bool] | None = None,
+        pause_after_writes: int | None = None,
+    ) -> tuple[list[Thread], bool]:
         if max_posts < 1 or total_writes < 1 or parallelism < 1:
             raise ValueError("max_posts, total_writes, and parallelism must be positive")
+        if pause_after_writes is not None and pause_after_writes < 1:
+            raise ValueError("pause_after_writes must be positive")
         if not agents:
             raise ValueError("at least one agent is required")
         topic_by_slug = {topic.slug: topic for topic in topics}
-        threads: list[Thread] = []
-        next_minute = 0
-        writes = 0
+        threads = threads if threads is not None else []
+        comments = _all_comments(threads)
+        writes = len(comments)
+        next_minute = (max(comment.forum_minute for comment in comments) + 1) if comments else 0
+        writes_this = 0
         while writes < total_writes:
             remaining = total_writes - writes
             legal = self._legal_actions(topics, threads, max_posts, remaining)
             if not legal:
                 break
             k = min(parallelism, remaining, len(agents))
+            if pause_after_writes is not None:
+                left = pause_after_writes - writes_this
+                if left <= 0:
+                    return threads, True
+                k = min(k, left)
             actors = self.rng.sample(agents, k=k)
             catalog = _catalog(threads)
             choices = self._choose_parallel(actors, legal, catalog)
@@ -73,7 +85,12 @@ class DiscussionEngine:
                 self._commit(threads, agent, action, text, next_minute, topic_by_slug)
                 next_minute += 1
                 writes += 1
-        return threads
+                writes_this += 1
+            if should_pause is not None and should_pause():
+                return threads, True
+            if pause_after_writes is not None and writes_this >= pause_after_writes:
+                return threads, True
+        return threads, False
 
     def run_issue(
         self,

@@ -1108,12 +1108,12 @@ class RunnerTests(unittest.TestCase):
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
-        self.assertEqual(complete.call_count, 8)
+        self.assertEqual(complete.call_count, 16)
         self.assertEqual(
             result["experiment"]["model"], "openai_compatible:test-model"
         )
-        self.assertEqual(result["billing"]["summary"]["request_count"], 8)
-        self.assertEqual(result["summary"]["billing"]["request_count"], 8)
+        self.assertEqual(result["billing"]["summary"]["request_count"], 16)
+        self.assertEqual(result["summary"]["billing"]["request_count"], 16)
         self.assertTrue(
             all(
                 thread["root"]["text"] == "Model-generated forum text."
@@ -1155,7 +1155,7 @@ class RunnerTests(unittest.TestCase):
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
-        self.assertEqual(complete.call_count, 32)
+        self.assertEqual(complete.call_count, 40)
         self.assertEqual(len(scorer.batches), 2)
         self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))
         self.assertEqual(result["experiment"]["scorer"], "labse_cosine:test")
@@ -1165,16 +1165,16 @@ class RunnerTests(unittest.TestCase):
 
     def test_pause_json_roundtrip_and_resume_matches_uninterrupted_run(self):
         uninterrupted = ExperimentRunner.from_config(self.CONFIG).run()
-        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=1)
+        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=2)
         self.assertEqual(paused["status"], "paused")
-        self.assertEqual(paused["progress"]["completed_rounds"], 1)
+        self.assertEqual(paused["progress"]["completed_rounds"], 2)
 
         disk_roundtrip = json.loads(json.dumps(paused))
         resumed = ExperimentRunner.from_config(self.CONFIG).run(checkpoint=disk_roundtrip)
         self.assertEqual(resumed, uninterrupted)
 
     def test_archives_separate_paused_and_completed_runs(self):
-        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=1)
+        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=2)
         completed = ExperimentRunner.from_config(self.CONFIG).run()
         with tempfile.TemporaryDirectory() as directory:
             manager = ArchiveManager(Path(directory))
@@ -1193,7 +1193,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(manifest["output_root"], directory)
 
     def test_web_store_reads_completed_and_paused_archives(self):
-        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=1)
+        paused = ExperimentRunner.from_config(self.CONFIG).run(pause_after_rounds=2)
         completed = ExperimentRunner.from_config(self.CONFIG).run()
         with tempfile.TemporaryDirectory() as directory:
             manager = ArchiveManager(Path(directory))
@@ -1206,7 +1206,7 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual({run["status"] for run in runs}, {"paused", "completed"})
             paused_payload = store.load_run("paused", paused_dir.name)
             completed_payload = store.load_run("completed", completed_dir.name)
-            self.assertEqual(paused_payload["progress"]["completed_rounds"], 1)
+            self.assertEqual(paused_payload["progress"]["completed_rounds"], 2)
             self.assertEqual(len(completed_payload["threads"]), 2)
             self.assertEqual(completed_payload["status"], "completed")
 

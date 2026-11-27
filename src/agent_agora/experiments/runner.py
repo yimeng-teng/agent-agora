@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
 
-from ..discussion import DeterministicOpinionUpdater, DiscussionEngine, last_root_author
+from ..discussion import DeterministicOpinionUpdater, DiscussionEngine
 from ..domain import Agent, Comment, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
@@ -30,6 +30,9 @@ class ExperimentRunner:
         rounds_per_issue: int,
         replies_per_round: int,
         reflection_threshold: int,
+        max_posts: int | None = None,
+        total_writes: int | None = None,
+        parallelism: int = 2,
         profile_generation: dict[str, Any] | None = None,
         discussion_generation: dict[str, Any] | None = None,
         stance_measurement: dict[str, Any] | None = None,
@@ -39,6 +42,8 @@ class ExperimentRunner:
             raise ValueError("at least one issue is required")
         if rounds_per_issue < 1 or replies_per_round < 1:
             raise ValueError("round and reply counts must be positive")
+        if parallelism < 1:
+            raise ValueError("parallelism must be positive")
         self.name = name
         self.seed = seed
         self.population = population
@@ -46,6 +51,19 @@ class ExperimentRunner:
         self.topics = get_topics(issues)
         self.rounds_per_issue = rounds_per_issue
         self.replies_per_round = replies_per_round
+        self.max_posts = (
+            int(max_posts)
+            if max_posts is not None
+            else len(issues) * rounds_per_issue
+        )
+        self.total_writes = (
+            int(total_writes)
+            if total_writes is not None
+            else self.max_posts * (1 + replies_per_round)
+        )
+        self.parallelism = parallelism
+        if self.max_posts < 1 or self.total_writes < 1:
+            raise ValueError("max_posts and total_writes must be positive")
         self.reflection_threshold = reflection_threshold
         self.profile_generation = dict(profile_generation or {})
         self.discussion_generation = dict(discussion_generation or {})
@@ -62,6 +80,9 @@ class ExperimentRunner:
             rounds_per_issue=int(config.get("rounds_per_issue", 1)),
             replies_per_round=int(config.get("replies_per_round", 3)),
             reflection_threshold=int(config.get("reflection_threshold", 5)),
+            max_posts=int(config["max_posts"]) if "max_posts" in config else None,
+            total_writes=int(config["total_writes"]) if "total_writes" in config else None,
+            parallelism=int(config.get("parallelism", 2)),
             profile_generation=dict(config.get("profile_generation", {})),
             discussion_generation=dict(config.get("discussion_generation", {})),
             stance_measurement=dict(config.get("stance_measurement", {})),
@@ -76,6 +97,9 @@ class ExperimentRunner:
             "issues": self.issues,
             "rounds_per_issue": self.rounds_per_issue,
             "replies_per_round": self.replies_per_round,
+            "max_posts": self.max_posts,
+            "total_writes": self.total_writes,
+            "parallelism": self.parallelism,
             "reflection_threshold": self.reflection_threshold,
             "profile_generation": self.profile_generation,
         }
@@ -96,7 +120,7 @@ class ExperimentRunner:
         if pause_after_rounds is not None and pause_after_rounds < 1:
             raise ValueError("pause_after_rounds must be positive")
 
-        total_rounds = len(self.issues) * self.rounds_per_issue
+        total_rounds = self.total_writes
 
         def emit(
             phase: str,
@@ -206,15 +230,17 @@ class ExperimentRunner:
             before = checkpoint["before"]
             all_threads = [_thread_from_dict(item) for item in checkpoint["threads"]]
             progress = checkpoint["progress"]
-            next_issue_index = int(progress["next_issue_index"])
-            next_round_index = int(progress["next_round_index"])
-            completed_rounds = int(progress["completed_rounds"])
+            next_issue_index = int(progress.get("next_issue_index", 0))
+            next_round_index = int(progress.get("next_round_index", 0))
+            completed_rounds = int(
+                progress.get("completed_writes", progress.get("completed_rounds", 0))
+            )
             restore_billing = getattr(model, "restore_billing", None)
             if callable(restore_billing):
                 restore_billing(checkpoint.get("billing"))
             emit(
                 "discussion",
-                f"resume {completed_rounds}/{total_rounds} turns",
+                f"resume {completed_rounds}/{total_rounds} writes",
                 completed_rounds=completed_rounds,
                 snapshot=self._make_checkpoint(
                     model=model,
@@ -240,24 +266,21 @@ class ExperimentRunner:
                 message = f"reply {payload.get('reply_index')} {agent_id} {issue}"
             else:
                 message = f"{kind} {agent_id} {issue}"
-            current = payload.get("thread")
-            live_threads = list(all_threads)
-            if current is not None:
-                live_threads.append(current)
+            done = _write_count(all_threads)
             emit(
                 "discussion",
                 message,
-                completed_rounds=completed_rounds,
+                completed_rounds=done,
                 snapshot=self._make_checkpoint(
                     model=model,
                     rng=rng,
                     agents=agents,
                     memory=memory,
                     before=before,
-                    threads=live_threads,
-                    next_issue_index=issue_index,
-                    next_round_index=round_index,
-                    completed_rounds=completed_rounds,
+                    threads=all_threads,
+                    next_issue_index=0,
+                    next_round_index=0,
+                    completed_rounds=done,
                     status="running",
                     phase="discussion",
                 ),
@@ -266,68 +289,29 @@ class ExperimentRunner:
         engine = DiscussionEngine(
             model, memory, DeterministicOpinionUpdater(), rng, on_event=on_discussion_event
         )
-        rounds_this_invocation = 0
-        for issue_index in range(next_issue_index, len(self.issues)):
-            topic = self.topics[issue_index]
-            issue = topic.slug
-            first_round = next_round_index if issue_index == next_issue_index else 0
-            for round_index in range(first_round, self.rounds_per_issue):
-                emit(
-                    "discussion",
-                    f"{issue} turn {completed_rounds + 1}/{total_rounds}",
-                    completed_rounds=completed_rounds,
-                )
-                all_threads.append(
-                    engine.run_round(
-                        agents,
-                        topic,
-                        round_index,
-                        self.replies_per_round,
-                        exclude_author_id=last_root_author(all_threads, issue),
-                    )
-                )
-                completed_rounds += 1
-                rounds_this_invocation += 1
-                following_issue = issue_index
-                following_round = round_index + 1
-                if following_round >= self.rounds_per_issue:
-                    following_issue += 1
-                    following_round = 0
-                emit(
-                    "discussion",
-                    f"{issue} turn {completed_rounds}/{total_rounds} done",
-                    completed_rounds=completed_rounds,
-                    snapshot=self._make_checkpoint(
-                        model=model,
-                        rng=rng,
-                        agents=agents,
-                        memory=memory,
-                        before=before,
-                        threads=all_threads,
-                        next_issue_index=following_issue,
-                        next_round_index=following_round,
-                        completed_rounds=completed_rounds,
-                        status="running",
-                        phase="discussion",
-                    ),
-                )
-                pause_requested = should_pause is not None and should_pause()
-                pause_limit_reached = (
-                    pause_after_rounds is not None
-                    and rounds_this_invocation >= pause_after_rounds
-                )
-                if pause_requested or pause_limit_reached:
-                    return self._make_checkpoint(
-                        model=model,
-                        rng=rng,
-                        agents=agents,
-                        memory=memory,
-                        before=before,
-                        threads=all_threads,
-                        next_issue_index=following_issue,
-                        next_round_index=following_round,
-                        completed_rounds=completed_rounds,
-                    )
+        _, paused = engine.run_forum(
+            agents,
+            self.topics,
+            max_posts=self.max_posts,
+            total_writes=self.total_writes,
+            parallelism=self.parallelism,
+            threads=all_threads,
+            should_pause=should_pause,
+            pause_after_writes=pause_after_rounds,
+        )
+        completed_rounds = _write_count(all_threads)
+        if paused:
+            return self._make_checkpoint(
+                model=model,
+                rng=rng,
+                agents=agents,
+                memory=memory,
+                before=before,
+                threads=all_threads,
+                next_issue_index=0,
+                next_round_index=0,
+                completed_rounds=completed_rounds,
+            )
 
         after = self._measure(
             agents,
@@ -400,6 +384,9 @@ class ExperimentRunner:
                 "topics": [asdict(topic) for topic in self.topics],
                 "rounds_per_issue": self.rounds_per_issue,
                 "replies_per_round": self.replies_per_round,
+                "max_posts": self.max_posts,
+                "total_writes": self.total_writes,
+                "parallelism": self.parallelism,
                 "model": getattr(model, "model_name", "deterministic_fake"),
                 "scorer": scorer.name,
                 "stance_measurement": self.stance_measurement or {
@@ -490,7 +477,9 @@ class ExperimentRunner:
                 "next_issue_index": next_issue_index,
                 "next_round_index": next_round_index,
                 "completed_rounds": completed_rounds,
-                "total_rounds": len(self.issues) * self.rounds_per_issue,
+                "total_rounds": self.total_writes,
+                "completed_writes": completed_rounds,
+                "total_writes": self.total_writes,
                 "phase": phase or status,
             },
             "rng_state": rng.getstate(),
@@ -686,6 +675,10 @@ def _read_before_rows(path: Path) -> list[dict[str, Any]]:
         return rows
     with path.open(encoding="utf-8", newline="") as handle:
         return list(csv.DictReader(handle))
+
+
+def _write_count(threads: list[Thread]) -> int:
+    return sum(1 + len(thread.comments) for thread in threads)
 
 
 def _tupleize(value: Any) -> Any:
