@@ -369,8 +369,8 @@ def load_anchor_pairs(
                 raise ValueError(f"anchor file contains duplicate pair for {issue!r}")
             seen.add(key)
             pairs.append(clean)
-        if len(pairs) < 2:
-            raise ValueError(f"anchor file issue {issue!r} must contain at least two pairs")
+        if not pairs:
+            raise ValueError(f"anchor file issue {issue!r} must contain at least one pair")
         parsed[issue] = tuple(pairs)
     return parsed, digest
 

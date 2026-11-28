@@ -30,7 +30,7 @@ ORDINAL = {
 XPOS = dict(zip(GROUPS, [-2, -1, 1, 2]))
 MIN_FORMAL_AGENTS = 20
 DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
-DEFAULT_ANCHOR_SHA256 = "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18"
+DEFAULT_ANCHOR_SHA256 = "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118"
 
 
 def avg(xs):

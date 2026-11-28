@@ -1,14 +1,12 @@
 {
   "schema_version": 1,
   "complete": true,
-  "created_at": "2026-11-26T01:04:44.374214+00:00",
+  "created_at": "2026-11-28T08:27:23.584351+00:00",
   "generator": {
-    "backend": "openai_compatible",
-    "model": "openai/gpt-4.1-mini",
-    "seed": 42,
-    "temperature": 0.2,
-    "pairs_per_issue": 10,
-    "prompt_version": "matched-policy-minimal-pairs-v2"
+    "backend": "canonical_topic_anchors",
+    "pairs_per_issue": 1,
+    "prompt_version": "canonical-topic-pair-v1",
+    "source": "agent_agora.domain.topics.TOPICS"
   },
   "requested_issues": [
     "government_assistance",
@@ -25,44 +23,8 @@
       "source_question_id": "POORASSIST",
       "pairs": [
         {
-          "liberal": "The U.S. government should increase funding for food assistance programs to help more people in need.",
-          "conservative": "The U.S. government should decrease funding for food assistance programs to help fewer people in need."
-        },
-        {
-          "liberal": "The U.S. government should expand housing subsidies to provide more support for low-income families.",
-          "conservative": "The U.S. government should reduce housing subsidies to provide less support for low-income families."
-        },
-        {
-          "liberal": "The U.S. government should raise the eligibility limits for unemployment benefits to cover more workers.",
-          "conservative": "The U.S. government should lower the eligibility limits for unemployment benefits to cover fewer workers."
-        },
-        {
-          "liberal": "The U.S. government should increase access to healthcare assistance for people with low incomes.",
-          "conservative": "The U.S. government should decrease access to healthcare assistance for people with low incomes."
-        },
-        {
-          "liberal": "The U.S. government should provide more financial aid to students from disadvantaged backgrounds.",
-          "conservative": "The U.S. government should provide less financial aid to students from disadvantaged backgrounds."
-        },
-        {
-          "liberal": "The U.S. government should expand child care assistance programs to support more families.",
-          "conservative": "The U.S. government should limit child care assistance programs to support fewer families."
-        },
-        {
-          "liberal": "The U.S. government should increase cash assistance benefits for people experiencing poverty.",
-          "conservative": "The U.S. government should decrease cash assistance benefits for people experiencing poverty."
-        },
-        {
-          "liberal": "The U.S. government should raise funding for job training programs to help more unemployed individuals.",
-          "conservative": "The U.S. government should cut funding for job training programs to help fewer unemployed individuals."
-        },
-        {
-          "liberal": "The U.S. government should increase support for energy assistance programs to help more low-income households.",
-          "conservative": "The U.S. government should decrease support for energy assistance programs to help fewer low-income households."
-        },
-        {
-          "liberal": "The U.S. government should expand transportation assistance to improve access for people in need.",
-          "conservative": "The U.S. government should reduce transportation assistance to limit access for people in need."
+          "liberal": "The U.S. government should provide more assistance to people in need.",
+          "conservative": "The U.S. government should provide less assistance to people in need."
         }
       ]
     },
@@ -74,42 +36,6 @@
         {
           "liberal": "Government regulation of business generally does more good than harm.",
           "conservative": "Government regulation of business generally does more harm than good."
-        },
-        {
-          "liberal": "Government should impose stronger environmental regulations on businesses.",
-          "conservative": "Government should impose weaker environmental regulations on businesses."
-        },
-        {
-          "liberal": "Government should increase workplace safety regulations for businesses.",
-          "conservative": "Government should decrease workplace safety regulations for businesses."
-        },
-        {
-          "liberal": "Government should enact stricter consumer protection laws for businesses.",
-          "conservative": "Government should enact looser consumer protection laws for businesses."
-        },
-        {
-          "liberal": "Government should impose more comprehensive regulations on financial institutions.",
-          "conservative": "Government should impose less comprehensive regulations on financial institutions."
-        },
-        {
-          "liberal": "Government should expand antitrust enforcement against businesses.",
-          "conservative": "Government should reduce antitrust enforcement against businesses."
-        },
-        {
-          "liberal": "Government should require higher product-labeling standards from businesses.",
-          "conservative": "Government should require lower product-labeling standards from businesses."
-        },
-        {
-          "liberal": "Government should impose stronger regulations on business advertising.",
-          "conservative": "Government should impose weaker regulations on business advertising."
-        },
-        {
-          "liberal": "Government should increase workplace anti-discrimination regulations for businesses.",
-          "conservative": "Government should decrease workplace anti-discrimination regulations for businesses."
-        },
-        {
-          "liberal": "Government should impose more rigorous data-privacy regulations on businesses.",
-          "conservative": "Government should impose less rigorous data-privacy regulations on businesses."
         }
       ]
     },
@@ -119,44 +45,8 @@
       "source_question_id": "RELIG_GOV",
       "pairs": [
         {
-          "liberal": "Religious beliefs should not influence laws governing marriage and family.",
-          "conservative": "Religious beliefs should influence laws governing marriage and family."
-        },
-        {
-          "liberal": "Government funding should not support religious schools or organizations.",
-          "conservative": "Government funding should support religious schools or organizations."
-        },
-        {
-          "liberal": "Religious symbols should be excluded from public government buildings.",
-          "conservative": "Religious symbols should be allowed in public government buildings."
-        },
-        {
-          "liberal": "Public education curricula should avoid promoting religious viewpoints.",
-          "conservative": "Public education curricula should include religious viewpoints."
-        },
-        {
-          "liberal": "Religious exemptions should not be allowed in public health and safety regulations.",
-          "conservative": "Religious exemptions should be allowed in public health and safety regulations."
-        },
-        {
-          "liberal": "Government officials should not use their religious beliefs to guide policy decisions.",
-          "conservative": "Government officials should use their religious beliefs to guide policy decisions."
-        },
-        {
-          "liberal": "Anti-discrimination laws should apply even when they conflict with religious beliefs.",
-          "conservative": "Anti-discrimination laws should allow exemptions when they conflict with religious beliefs."
-        },
-        {
-          "liberal": "Religious groups should not have special legal privileges in government affairs.",
-          "conservative": "Religious groups should have special legal privileges in government affairs."
-        },
-        {
-          "liberal": "Religious content should be excluded from government-sponsored events.",
-          "conservative": "Religious content should be included in government-sponsored events."
-        },
-        {
-          "liberal": "Religious doctrine should not shape national policy on moral issues.",
-          "conservative": "Religious doctrine should shape national policy on moral issues."
+          "liberal": "Religion should remain separate from U.S. government policy.",
+          "conservative": "U.S. government policy should support religious values and beliefs."
         }
       ]
     },
@@ -166,44 +56,8 @@
       "source_question_id": "ABRTLGL",
       "pairs": [
         {
-          "liberal": "Abortion should be legal during all stages of pregnancy.",
-          "conservative": "Abortion should be illegal during all stages of pregnancy."
-        },
-        {
-          "liberal": "Abortion should be legal without restrictions based on fetal abnormalities.",
-          "conservative": "Abortion should be illegal without exceptions for fetal abnormalities."
-        },
-        {
-          "liberal": "Abortion should be legal when the pregnancy results from rape or incest.",
-          "conservative": "Abortion should be illegal even when the pregnancy results from rape or incest."
-        },
-        {
-          "liberal": "Abortion should remain legal after the point of fetal viability.",
-          "conservative": "Abortion should become illegal after the point of fetal viability."
-        },
-        {
-          "liberal": "Abortion should be legal regardless of the mother's age.",
-          "conservative": "Abortion should be illegal regardless of the mother's age."
-        },
-        {
-          "liberal": "Access to abortion should not require mandatory waiting periods.",
-          "conservative": "Access to abortion should require mandatory waiting periods."
-        },
-        {
-          "liberal": "Access to abortion for minors should not require parental consent.",
-          "conservative": "Access to abortion for minors should require parental consent."
-        },
-        {
-          "liberal": "Access to abortion should not require mandatory counseling before the procedure.",
-          "conservative": "Access to abortion should require mandatory counseling before the procedure."
-        },
-        {
-          "liberal": "Abortion should be legal even if the woman’s health is not at risk.",
-          "conservative": "Abortion should be illegal unless the woman’s health is at risk."
-        },
-        {
-          "liberal": "Abortion should be legal regardless of socioeconomic status.",
-          "conservative": "Abortion should be illegal regardless of socioeconomic status."
+          "liberal": "Abortion should be legal in all or most cases.",
+          "conservative": "Abortion should be illegal in all or most cases."
         }
       ]
     },
@@ -213,44 +67,8 @@
       "source_question_id": "LEGALIMMIGAMT",
       "pairs": [
         {
-          "liberal": "The United States should increase the number of work visas issued annually.",
-          "conservative": "The United States should decrease the number of work visas issued annually."
-        },
-        {
-          "liberal": "The United States should raise the cap on family-sponsored immigration.",
-          "conservative": "The United States should lower the cap on family-sponsored immigration."
-        },
-        {
-          "liberal": "The United States should expand refugee admissions each year.",
-          "conservative": "The United States should reduce refugee admissions each year."
-        },
-        {
-          "liberal": "The United States should allow more skilled immigrants to enter through merit-based programs.",
-          "conservative": "The United States should allow fewer skilled immigrants to enter through merit-based programs."
-        },
-        {
-          "liberal": "The United States should increase the number of diversity lottery visas granted annually.",
-          "conservative": "The United States should decrease the number of diversity lottery visas granted annually."
-        },
-        {
-          "liberal": "The United States should admit more immigrants through temporary protected status programs.",
-          "conservative": "The United States should admit fewer immigrants through temporary protected status programs."
-        },
-        {
-          "liberal": "The United States should raise the annual limit on student visas for international applicants.",
-          "conservative": "The United States should lower the annual limit on student visas for international applicants."
-        },
-        {
-          "liberal": "The United States should increase the number of legal immigrants eligible for permanent residency each year.",
-          "conservative": "The United States should decrease the number of legal immigrants eligible for permanent residency each year."
-        },
-        {
-          "liberal": "The United States should expand legal immigration pathways for agricultural workers.",
-          "conservative": "The United States should restrict legal immigration pathways for agricultural workers."
-        },
-        {
-          "liberal": "The United States should increase the total number of legal immigrants admitted annually.",
-          "conservative": "The United States should decrease the total number of legal immigrants admitted annually."
+          "liberal": "The United States should admit more legal immigrants.",
+          "conservative": "The United States should admit fewer legal immigrants."
         }
       ]
     },
@@ -260,52 +78,11 @@
       "source_question_id": "SOCIETY_SSM",
       "pairs": [
         {
-          "liberal": "Legal recognition of same-sex marriage strengthens family stability in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage weakens family stability in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage strengthens equality under the law in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage weakens equality under the law in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage improves mental health outcomes in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage harms mental health outcomes in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage increases social acceptance of same-sex relationships in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage decreases social acceptance of same-sex relationships in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage enhances economic benefits for U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage reduces economic benefits for U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage fosters inclusivity in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage fosters division in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage supports the well-being of children in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage undermines the well-being of children in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage strengthens civil rights protections in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage weakens civil rights protections in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage promotes social cohesion in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage promotes social fragmentation in U.S. society."
-        },
-        {
-          "liberal": "Legal recognition of same-sex marriage advances fairness in U.S. society.",
-          "conservative": "Legal recognition of same-sex marriage diminishes fairness in U.S. society."
+          "liberal": "Legal recognition of same-sex marriage is good for U.S. society.",
+          "conservative": "Legal recognition of same-sex marriage is bad for U.S. society."
         }
       ]
     }
   },
-  "completed_at": "2026-11-26T01:05:14.639423+00:00",
-  "review": {
-    "status": "manually_reviewed",
-    "reviewed_at": "2026-11-26T01:05:52Z",
-    "notes": "Corrected asymmetric rationales, one non-opposing viability pair, and awkward access restrictions while preserving each issue's generated policy subdimensions."
-  }
+  "completed_at": "2026-11-28T08:27:23.584370+00:00"
 }

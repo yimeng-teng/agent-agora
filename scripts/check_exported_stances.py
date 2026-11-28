@@ -25,7 +25,7 @@ from agent_agora.measurement.checkpoint import (
 
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
 DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
-DEFAULT_ANCHOR_SHA256 = "aba360f2cad16727a8ba9cabbac2329b8c81ef6e1410f1e267d5a3b0dac68d18"
+DEFAULT_ANCHOR_SHA256 = "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118"
 DEFAULT_LABSE = {
     "backend": "labse",
     "model": "sentence-transformers/LaBSE",
@@ -50,7 +50,7 @@ CSV_FIELDS = [
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, required=True, help="export_profiles JSON")
+    parser.add_argument("--input", type=Path, help="export_profiles JSON")
     parser.add_argument(
         "--issues",
         nargs="+",
@@ -72,6 +72,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, help="write scored statements JSON")
     parser.add_argument("--output-csv", type=Path, help="write scored statements CSV")
+    parser.add_argument(
+        "--rescore-csv",
+        type=Path,
+        help="recompute LaBSE on existing statements; does not call the LLM",
+    )
     parser.add_argument(
         "--anchor-file",
         type=Path,
@@ -167,15 +172,8 @@ def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list
     return load_ordered_csv_prefix(path, expected, accept=_accept_scored_row)
 
 
-def main() -> int:
-    args = parse_args()
-    load_env_file(PROJECT_ROOT / ".env")
-    topics = get_topics(list(args.issues))
-    payload = json.loads(args.input.read_text(encoding="utf-8"))
-    if not isinstance(payload, list):
-        raise ValueError("expected a JSON array of agents")
-
-    labse_config = {
+def _labse_config(args: argparse.Namespace) -> dict:
+    return {
         **DEFAULT_LABSE,
         "device": args.device,
         "cache_dir": str(args.labse_cache_dir.expanduser().resolve()),
@@ -183,7 +181,55 @@ def main() -> int:
         "anchor_sha256": args.anchor_sha256,
         "local_files_only": not args.allow_download,
     }
-    scorer = make_stance_scorer(labse_config, topics)
+
+
+def _rescore_csv(args: argparse.Namespace) -> int:
+    import csv
+
+    path = args.rescore_csv
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        raise ValueError(f"empty CSV: {path}")
+    issues = list(dict.fromkeys(row["issue"] for row in rows))
+    topics = get_topics(issues)
+    scorer = make_stance_scorer(_labse_config(args), topics)
+    scored = scorer.score_many_with_raw([(row["statement"], row["issue"]) for row in rows])
+    for row, (raw, calibrated) in zip(rows, scored):
+        row["labse_raw"] = raw
+        row["labse"] = calibrated
+        row["ideo5"] = row.get("ideo5", "")
+    dest_csv = args.output_csv or path
+    write_csv_atomic(dest_csv, CSV_FIELDS, rows)
+    if args.output:
+        payload = json.loads(args.output.read_text(encoding="utf-8")) if args.output.exists() else {}
+        if not isinstance(payload, dict):
+            payload = {}
+        payload["rows"] = rows
+        payload["scorer"] = scorer.name
+        write_text_atomic(
+            args.output,
+            json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
+        )
+        print(f"wrote {args.output.resolve()}")
+    print(f"scorer: {scorer.name}  rows: {len(rows)}")
+    print(f"wrote {dest_csv.resolve()}")
+    return 0
+
+
+def main() -> int:
+    args = parse_args()
+    load_env_file(PROJECT_ROOT / ".env")
+    if args.rescore_csv:
+        return _rescore_csv(args)
+    if args.input is None:
+        raise SystemExit("either --input or --rescore-csv is required")
+    topics = get_topics(list(args.issues))
+    payload = json.loads(args.input.read_text(encoding="utf-8"))
+    if not isinstance(payload, list):
+        raise ValueError("expected a JSON array of agents")
+
+    scorer = make_stance_scorer(_labse_config(args), topics)
     model = make_discussion_model(
         {"backend": args.backend, "seed": args.seed, "temperature": args.temperature},
         experiment_seed=args.seed,
