@@ -34,7 +34,7 @@ class EmbeddedScorePlaceholder:
         return [self.score(text, issue) for text, issue in items]
 
 
-class LaBSEStanceScorer:
+class MpnetStanceScorer:
     """Project statements onto issue-specific liberal-to-conservative axes.
 
     For each issue, the axis is the mean of the paired policy differences
@@ -96,14 +96,14 @@ class LaBSEStanceScorer:
         self._axes: dict[str, list[float]] | None = None
         self._calibration: dict[str, tuple[float, float]] | None = None
         anchor_label = f":anchors={anchor_sha256[:12]}" if anchor_sha256 else ""
-        self.name = f"labse_cosine:{model_name}{anchor_label}"
+        self.name = f"mpnet_cosine:{model_name}{anchor_label}"
 
     @classmethod
     def from_topics(
         cls,
         topics: Sequence[DiscussionTopic],
         **kwargs: Any,
-    ) -> "LaBSEStanceScorer":
+    ) -> "MpnetStanceScorer":
         return cls(
             {
                 topic.slug: [(topic.liberal_anchor, topic.conservative_anchor)]
@@ -120,7 +120,7 @@ class LaBSEStanceScorer:
         *,
         expected_sha256: str | None = None,
         **kwargs: Any,
-    ) -> "LaBSEStanceScorer":
+    ) -> "MpnetStanceScorer":
         anchor_pairs, digest = load_anchor_pairs(path, [topic.slug for topic in topics])
         if expected_sha256 is not None and digest.lower() != expected_sha256.lower():
             raise ValueError(
@@ -175,8 +175,8 @@ class LaBSEStanceScorer:
                 "issue": issue,
                 "pair_index": index,
                 "side": side,
-                "labse_raw": raw,
-                "labse": calibrated,
+                "mpnet_raw": raw,
+                "mpnet": calibrated,
                 "statement": text,
             }
             for (text, issue, side, index), (raw, calibrated) in zip(items, scored)
@@ -265,8 +265,8 @@ class LaBSEStanceScorer:
                 from sentence_transformers import SentenceTransformer
             except ImportError as error:
                 raise RuntimeError(
-                    "LaBSE scoring requires the optional 'labse' dependencies; "
-                    "install Agent Agora with `pip install -e '.[labse]'`. "
+                    "MPNet scoring requires the optional 'mpnet' dependencies; "
+                    "install Agent Agora with `pip install -e '.[mpnet]'`. "
                     "The model weights are downloaded only on the first scoring run."
                 ) from error
             self._embedder = SentenceTransformer(
@@ -282,19 +282,19 @@ class LaBSEStanceScorer:
 def make_stance_scorer(
     config: Mapping[str, Any] | None,
     topics: Sequence[DiscussionTopic],
-) -> EmbeddedScorePlaceholder | LaBSEStanceScorer:
+) -> EmbeddedScorePlaceholder | MpnetStanceScorer:
     settings = dict(config or {})
     backend = str(settings.get("backend", "placeholder")).lower()
     if backend in {"placeholder", "deterministic"}:
         return EmbeddedScorePlaceholder()
-    if backend != "labse":
-        raise ValueError("stance_measurement.backend must be placeholder or labse")
-    model_name = str(settings.get("model", LaBSEStanceScorer.DEFAULT_MODEL)).strip()
+    if backend != "mpnet":
+        raise ValueError("stance_measurement.backend must be placeholder or mpnet")
+    model_name = str(settings.get("model", MpnetStanceScorer.DEFAULT_MODEL)).strip()
     if not model_name:
         raise ValueError("stance_measurement.model must not be empty")
     device = settings.get("device")
     cache_folder = settings.get("cache_dir")
-    revision = settings.get("revision", LaBSEStanceScorer.DEFAULT_REVISION)
+    revision = settings.get("revision", MpnetStanceScorer.DEFAULT_REVISION)
     scorer_kwargs = dict(
         model_name=model_name,
         device=str(device) if device is not None else None,
@@ -305,7 +305,7 @@ def make_stance_scorer(
     anchor_file = settings.get("anchor_file")
     if anchor_file:
         expected_sha256 = settings.get("anchor_sha256")
-        return LaBSEStanceScorer.from_anchor_file(
+        return MpnetStanceScorer.from_anchor_file(
             str(anchor_file),
             topics,
             expected_sha256=(
@@ -313,7 +313,7 @@ def make_stance_scorer(
             ),
             **scorer_kwargs,
         )
-    return LaBSEStanceScorer.from_topics(topics, **scorer_kwargs)
+    return MpnetStanceScorer.from_topics(topics, **scorer_kwargs)
 
 
 def load_anchor_pairs(

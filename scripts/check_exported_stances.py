@@ -26,8 +26,8 @@ from agent_agora.measurement.checkpoint import (
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
 DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
 DEFAULT_ANCHOR_SHA256 = "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118"
-DEFAULT_LABSE = {
-    "backend": "labse",
+DEFAULT_MPNET = {
+    "backend": "mpnet",
     "model": "sentence-transformers/all-mpnet-base-v2",
     "device": "cuda",
     "cache_dir": str(DEFAULT_CACHE_DIR),
@@ -42,8 +42,8 @@ CSV_FIELDS = [
     "group",
     "ideo5",
     "issue",
-    "labse_raw",
-    "labse",
+    "mpnet_raw",
+    "mpnet",
     "statement",
 ]
 
@@ -75,7 +75,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--rescore-csv",
         type=Path,
-        help="recompute LaBSE on existing statements; does not call the LLM",
+        help="recompute MPNet on existing statements; does not call the LLM",
     )
     parser.add_argument(
         "--anchor-file",
@@ -90,21 +90,21 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        default=DEFAULT_LABSE["model"],
+        default=DEFAULT_MPNET["model"],
         help="sentence-transformers model id",
     )
     parser.add_argument(
         "--revision",
         default="",
-        help="HF revision pin; default LaBSE pin, empty for other models",
+        help="HF revision pin; default MPNet pin, empty for other models",
     )
     parser.add_argument(
         "--device",
-        default=DEFAULT_LABSE["device"],
-        help="LaBSE device (default: cuda)",
+        default=DEFAULT_MPNET["device"],
+        help="embedding device (default: cuda)",
     )
     parser.add_argument(
-        "--labse-cache-dir",
+        "--cache-dir",
         type=Path,
         default=DEFAULT_CACHE_DIR,
         help="sentence-transformers cache (default: models/sentence-transformers)",
@@ -112,12 +112,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--allow-download",
         action="store_true",
-        help="allow LaBSE download if weights are missing",
+        help="allow model download if weights are missing",
     )
     parser.add_argument(
         "--require-group-median",
         action="store_true",
-        help="fail if a group's median LaBSE sign disagrees with ideo5",
+        help="fail if a group's median MPNet sign disagrees with ideo5",
     )
     return parser.parse_args()
 
@@ -162,8 +162,8 @@ def _write_outputs(args: argparse.Namespace, rows: list[dict], topics) -> None:
 
 def _accept_scored_row(row: dict, agent_id: str, issue: str) -> bool:
     try:
-        raw_field = row.get("labse_raw")
-        raw = float(raw_field if raw_field not in (None, "") else row.get("labse"))
+        raw_field = row.get("mpnet_raw")
+        raw = float(raw_field if raw_field not in (None, "") else row.get("mpnet"))
     except (TypeError, ValueError):
         return False
     if (
@@ -174,7 +174,7 @@ def _accept_scored_row(row: dict, agent_id: str, issue: str) -> bool:
         or not -1.0 <= raw <= 1.0
     ):
         return False
-    row["labse_raw"] = raw
+    row["mpnet_raw"] = raw
     return True
 
 
@@ -182,20 +182,20 @@ def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list
     return load_ordered_csv_prefix(path, expected, accept=_accept_scored_row)
 
 
-def _labse_config(args: argparse.Namespace) -> dict:
+def _embedder_config(args: argparse.Namespace) -> dict:
     model = args.model
     if args.revision:
         revision = args.revision
-    elif model == DEFAULT_LABSE["model"]:
-        revision = DEFAULT_LABSE["revision"]
+    elif model == DEFAULT_MPNET["model"]:
+        revision = DEFAULT_MPNET["revision"]
     else:
         revision = None
     return {
-        **DEFAULT_LABSE,
+        **DEFAULT_MPNET,
         "model": model,
         "revision": revision,
         "device": args.device,
-        "cache_dir": str(args.labse_cache_dir.expanduser().resolve()),
+        "cache_dir": str(args.cache_dir.expanduser().resolve()),
         "anchor_file": str(args.anchor_file.expanduser().resolve()),
         "anchor_sha256": args.anchor_sha256,
         "local_files_only": not args.allow_download,
@@ -212,11 +212,11 @@ def _rescore_csv(args: argparse.Namespace) -> int:
         raise ValueError(f"empty CSV: {path}")
     issues = list(dict.fromkeys(row["issue"] for row in rows))
     topics = get_topics(issues)
-    scorer = make_stance_scorer(_labse_config(args), topics)
+    scorer = make_stance_scorer(_embedder_config(args), topics)
     scored = scorer.score_many_with_raw([(row["statement"], row["issue"]) for row in rows])
     for row, (raw, calibrated) in zip(rows, scored):
-        row["labse_raw"] = raw
-        row["labse"] = calibrated
+        row["mpnet_raw"] = raw
+        row["mpnet"] = calibrated
         row["ideo5"] = row.get("ideo5", "")
     dest_csv = args.output_csv or path
     write_csv_atomic(dest_csv, CSV_FIELDS, rows)
@@ -248,7 +248,7 @@ def main() -> int:
     if not isinstance(payload, list):
         raise ValueError("expected a JSON array of agents")
 
-    scorer = make_stance_scorer(_labse_config(args), topics)
+    scorer = make_stance_scorer(_embedder_config(args), topics)
     model = make_discussion_model(
         {"backend": args.backend, "seed": args.seed, "temperature": args.temperature},
         experiment_seed=args.seed,
@@ -261,7 +261,7 @@ def main() -> int:
     ]
     rows = _load_checkpoint(args.output_csv, expected)
     for row in rows:
-        row["labse"] = scorer.calibrate_raw(float(row["labse_raw"]), row["issue"])
+        row["mpnet"] = scorer.calibrate_raw(float(row["mpnet_raw"]), row["issue"])
     completed = len(rows)
     if args.output_csv and args.output_csv.exists():
         print(
@@ -295,7 +295,7 @@ def main() -> int:
                 continue
             raw, measured = scorer.score_many_with_raw([(statement, topic.slug)])[0]
             print(
-                f"{label} LaBSE raw {raw:+.3f}  calibrated {measured:+.3f}",
+                f"{label} MPNet raw {raw:+.3f}  calibrated {measured:+.3f}",
                 flush=True,
             )
             rows.append(
@@ -305,13 +305,13 @@ def main() -> int:
                     "group": agent.group.value,
                     "ideo5": ideo5,
                     "issue": topic.slug,
-                    "labse_raw": raw,
-                    "labse": measured,
+                    "mpnet_raw": raw,
+                    "mpnet": measured,
                     "statement": statement,
                 }
             )
             _write_outputs(args, rows, topics)
-            for name, value in (("labse_raw", raw), ("labse", measured)):
+            for name, value in (("mpnet_raw", raw), ("mpnet", measured)):
                 if not math.isfinite(value) or value < -1.0 or value > 1.0:
                     failures.append(
                         f"{agent.id}/{topic.slug}: {name} out of range ({value})"
@@ -319,15 +319,15 @@ def main() -> int:
 
     if args.require_group_median:
         for group in PoliticalGroup:
-            scores = [row["labse"] for row in rows if row["group"] == group.value]
+            scores = [row["mpnet"] for row in rows if row["group"] == group.value]
             if not scores:
                 continue
             median = _median(scores)
             if group.value.startswith("liberal") and median > 0.05:
-                failures.append(f"{group.value}: median LaBSE {median:+.3f} (expected ≤ 0)")
+                failures.append(f"{group.value}: median MPNet {median:+.3f} (expected ≤ 0)")
             if group.value.startswith("conservative") and median < -0.05:
                 failures.append(
-                    f"{group.value}: median LaBSE {median:+.3f} (expected ≥ 0)"
+                    f"{group.value}: median MPNet {median:+.3f} (expected ≥ 0)"
                 )
 
     print(f"file: {args.input.resolve()}")
@@ -335,14 +335,14 @@ def main() -> int:
     print()
     print(
         f"{'id':<24} {'caseid':<12} {'group':<22} {'ideo5':>5} {'issue':<24} "
-        f"{'raw':>8} {'labse':>8}"
+        f"{'raw':>8} {'mpnet':>8}"
     )
     print("-" * 114)
     for row in rows:
         print(
             f"{row['id']:<24} {str(row['caseid']):<12} {row['group']:<22} "
             f"{str(row['ideo5']):>5} {row['issue']:<24} "
-            f"{row['labse_raw']:>+8.3f} {row['labse']:>+8.3f}"
+            f"{row['mpnet_raw']:>+8.3f} {row['mpnet']:>+8.3f}"
         )
 
     if args.output:
@@ -357,7 +357,7 @@ def main() -> int:
         return 1
 
     print(
-        "\nOK — raw and calibrated scores in [-1, 1]. Compare calibrated LaBSE "
+        "\nOK — raw and calibrated scores in [-1, 1]. Compare calibrated MPNet "
         "signs to ideo5/group by hand; this script does not use synthetic latent scores."
     )
     return 0

@@ -11,10 +11,10 @@ pip install -e .
 Optional sentence-embedding dependency (MPNet):
 
 ```bash
-pip install -e '.[labse]'
+pip install -e '.[mpnet]'
 ```
 
-Weights: `python scripts/download_labse.py` (run before `local_files_only: true`).
+Weights: `python scripts/download_mpnet.py` (run before `local_files_only: true`).
 
 ## One run, in order
 
@@ -146,7 +146,7 @@ The frozen scale is one canonical liberal/conservative pair per issue, taken fro
 The scorer rejects partial files and uses the pair difference for each issue as the
 axis. Each issue is then centered and scaled so the liberal-anchor projection is `-1`
 and the conservative-anchor projection is `+1`. `check_exported_stances.py` writes
-both the raw cosine (`labse_raw`) and this calibrated score (`labse`). Existing
+both the raw cosine (`mpnet_raw`) and this calibrated score (`mpnet`). Existing
 statements can be rescored without calling the LLM:
 
 ```bash
@@ -157,7 +157,7 @@ python scripts/check_exported_stances.py \
 
 ```json
 "stance_measurement": {
-  "backend": "labse",
+  "backend": "mpnet",
   "model": "sentence-transformers/all-mpnet-base-v2",
   "anchor_file": "configs/ideological_anchors.json",
   "anchor_sha256": "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118",

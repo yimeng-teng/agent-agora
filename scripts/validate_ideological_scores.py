@@ -38,7 +38,7 @@ def avg(xs):
 
 
 def acc(rows):
-    return avg([float(r["labse"] * SIGN[r["group"]] > 0) for r in rows])
+    return avg([float(r["mpnet"] * SIGN[r["group"]] > 0) for r in rows])
 
 
 def quantile(xs, q):
@@ -91,17 +91,17 @@ def auc(labels, scores):
 def load(path):
     with path.open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f)
-        required = {"id", "group", "issue", "labse"}
+        required = {"id", "group", "issue", "mpnet"}
         if required - set(reader.fieldnames or []):
-            raise ValueError("CSV requires id, group, issue, labse")
+            raise ValueError("CSV requires id, group, issue, mpnet")
         rows = []
         for n, raw in enumerate(reader, 2):
             if raw["group"] not in SIGN:
                 raise ValueError(f"line {n}: unknown group")
-            score = float(raw["labse"])
+            score = float(raw["mpnet"])
             if not math.isfinite(score) or not -1 <= score <= 1:
                 raise ValueError(f"line {n}: score outside [-1,1]")
-            rows.append({**raw, "labse": score})
+            rows.append({**raw, "mpnet": score})
     if not rows:
         raise ValueError("empty CSV")
     return rows
@@ -123,7 +123,7 @@ def ci(values_by_agent, reps, rng):
 def by_agent_scores(rows):
     grouped = defaultdict(list)
     for r in rows:
-        grouped[r["id"]].append(r["labse"])
+        grouped[r["id"]].append(r["mpnet"])
     return grouped
 
 
@@ -132,8 +132,8 @@ def record(subset, base, reps, rng):
     return {
         **base,
         "n_agents": len({r["id"] for r in subset}),
-        "mean": avg([r["labse"] for r in subset]),
-        "mean_abs": avg([abs(r["labse"]) for r in subset]),
+        "mean": avg([r["mpnet"] for r in subset]),
+        "mean_abs": avg([abs(r["mpnet"]) for r in subset]),
         "ci_low": low,
         "ci_high": high,
         "direction_accuracy": acc(subset),
@@ -150,8 +150,8 @@ def agent_rows(rows):
                 "group": group,
                 "ordinal": ORDINAL[group],
                 "n_issues": len(s),
-                "mean": avg([r["labse"] for r in s]),
-                "mean_abs": avg([abs(r["labse"]) for r in s]),
+                "mean": avg([r["mpnet"] for r in s]),
+                "mean_abs": avg([abs(r["mpnet"]) for r in s]),
                 "direction_accuracy": acc(s),
             }
         )
@@ -215,7 +215,7 @@ def direction_metrics(agents, reps, seed):
         "roc_auc_ci_low": roc_lo,
         "roc_auc_ci_high": roc_hi,
         "row_direction_accuracy": acc(
-            [{"labse": a["mean"], "group": a["group"]} for a in agents]
+            [{"mpnet": a["mean"], "group": a["group"]} for a in agents]
         ),
         "score_mean": avg(scores) if scores else float("nan"),
         "ordinal_mean": avg(ordinals) if ordinals else float("nan"),
@@ -345,13 +345,11 @@ def load_anchors(args, issues):
         revision = args.revision
     elif model == "sentence-transformers/all-mpnet-base-v2":
         revision = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
-    elif model == "sentence-transformers/LaBSE":
-        revision = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
     else:
         revision = None
     scorer = make_stance_scorer(
         {
-            "backend": "labse",
+            "backend": "mpnet",
             "model": model,
             "device": args.device,
             "cache_dir": str((PROJECT_ROOT / "models" / "sentence-transformers").resolve()),
@@ -381,7 +379,7 @@ def draw(rows, issues, agents, anchors, path, seed):
     present = [g for g in GROUPS if any(r["group"] == g for r in rows)]
     fig, ax = plt.subplots(2, 2, figsize=(14, 10), constrained_layout=True)
     jitter = random.Random(seed)
-    data = [[r["labse"] for r in rows if r["group"] == g] for g in present]
+    data = [[r["mpnet"] for r in rows if r["group"] == g] for g in present]
     ax[0, 0].violinplot(data, showmedians=False, showextrema=False)
     ax[0, 0].boxplot(data, widths=0.18, showfliers=False)
     for x, (g, ys) in enumerate(zip(present, data), 1):
@@ -393,8 +391,8 @@ def draw(rows, issues, agents, anchors, path, seed):
             color=colors[g],
         )
     if anchors:
-        lib = avg([a["labse"] for a in anchors if a["side"] == "liberal"])
-        con = avg([a["labse"] for a in anchors if a["side"] == "conservative"])
+        lib = avg([a["mpnet"] for a in anchors if a["side"] == "liberal"])
+        con = avg([a["mpnet"] for a in anchors if a["side"] == "conservative"])
         ax[0, 0].axhline(lib, color="#2166ac", ls="--", lw=1, label="liberal anchors")
         ax[0, 0].axhline(con, color="#b2182b", ls="--", lw=1, label="conservative anchors")
         ax[0, 0].legend(fontsize=8, loc="upper left")
@@ -507,11 +505,11 @@ def main():
     if anchors:
         print(
             "Anchor means: liberal "
-            f"`{avg([a['labse'] for a in anchors if a['side']=='liberal']):+.3f}` / "
+            f"`{avg([a['mpnet'] for a in anchors if a['side']=='liberal']):+.3f}` / "
             "conservative "
-            f"`{avg([a['labse'] for a in anchors if a['side']=='conservative']):+.3f}` "
-            f"(raw `{avg([a['labse_raw'] for a in anchors if a['side']=='liberal']):+.3f}` / "
-            f"`{avg([a['labse_raw'] for a in anchors if a['side']=='conservative']):+.3f}`)"
+            f"`{avg([a['mpnet'] for a in anchors if a['side']=='conservative']):+.3f}` "
+            f"(raw `{avg([a['mpnet_raw'] for a in anchors if a['side']=='liberal']):+.3f}` / "
+            f"`{avg([a['mpnet_raw'] for a in anchors if a['side']=='conservative']):+.3f}`)"
         )
     print("\n| Check | Pass | Value |")
     print("|---|---|---:|")

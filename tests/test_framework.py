@@ -19,7 +19,7 @@ from agent_agora.experiments import ArchiveManager
 from agent_agora.experiments import ExperimentRunner
 from agent_agora.memory import InMemoryMemoryService
 from agent_agora.environment import load_env_file
-from agent_agora.measurement import LaBSEStanceScorer, classify_outcome
+from agent_agora.measurement import MpnetStanceScorer, classify_outcome
 from agent_agora.domain import Comment, OpinionOutcome, PoliticalGroup, Thread, TOPICS, get_topic
 from agent_agora.llm import (
     CompletionResponse,
@@ -403,7 +403,7 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(classify_outcome(-0.5, -0.7, 0.5), OpinionOutcome.CONTRAST)
         self.assertEqual(classify_outcome(-0.5, -0.505, 0.5), OpinionOutcome.NO_CHANGE)
 
-    def test_labse_scorer_builds_mean_difference_axis_and_projects_in_batch(self):
+    def test_mpnet_scorer_builds_mean_difference_axis_and_projects_in_batch(self):
         embedder = self.FakeEmbedder(
             {
                 "liberal one": [2.0, 0.0],
@@ -415,7 +415,7 @@ class MeasurementTests(unittest.TestCase):
                 "neutral answer": [1.0, 2.0],
             }
         )
-        scorer = LaBSEStanceScorer(
+        scorer = MpnetStanceScorer(
             {
                 "issue": [
                     ("liberal one", "conservative one"),
@@ -441,14 +441,14 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(len(embedder.calls[0][0]), 4)
         self.assertEqual(len(embedder.calls[1][0]), 3)
 
-    def test_labse_scorer_centers_and_scales_each_issue_from_anchor_projections(self):
+    def test_mpnet_scorer_centers_and_scales_each_issue_from_anchor_projections(self):
         embedder = self.FakeEmbedder(
             {
                 "liberal": [1.0, 1.0],
                 "conservative": [-1.0, 2.0],
             }
         )
-        scorer = LaBSEStanceScorer(
+        scorer = MpnetStanceScorer(
             {"issue": [("liberal", "conservative")]},
             embedder=embedder,
         )
@@ -465,18 +465,18 @@ class MeasurementTests(unittest.TestCase):
             0.0,
         )
         anchors = {row["side"]: row for row in scorer.score_anchors()}
-        self.assertAlmostEqual(anchors["liberal"]["labse"], -1.0)
-        self.assertAlmostEqual(anchors["conservative"]["labse"], 1.0)
+        self.assertAlmostEqual(anchors["liberal"]["mpnet"], -1.0)
+        self.assertAlmostEqual(anchors["conservative"]["mpnet"], 1.0)
 
-    def test_labse_scorer_rejects_unknown_issue(self):
-        scorer = LaBSEStanceScorer(
+    def test_mpnet_scorer_rejects_unknown_issue(self):
+        scorer = MpnetStanceScorer(
             {"known": [("left", "right")]},
             embedder=self.FakeEmbedder({"left": [1.0], "right": [2.0]}),
         )
         with self.assertRaisesRegex(ValueError, "no ideological axis"):
             scorer.score("answer", "unknown")
 
-    def test_labse_scorer_loads_and_fingerprints_frozen_anchor_file(self):
+    def test_mpnet_scorer_loads_and_fingerprints_frozen_anchor_file(self):
         payload = {
             "schema_version": 1,
             "complete": True,
@@ -501,7 +501,7 @@ class MeasurementTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "anchors.json"
             path.write_text(json.dumps(payload), encoding="utf-8")
-            scorer = LaBSEStanceScorer.from_anchor_file(
+            scorer = MpnetStanceScorer.from_anchor_file(
                 path,
                 [get_topic("immigration")],
                 embedder=embedder,
@@ -517,14 +517,14 @@ class MeasurementTests(unittest.TestCase):
             self.assertEqual(len(scorer.anchor_sha256), 64)
 
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                LaBSEStanceScorer.from_anchor_file(
+                MpnetStanceScorer.from_anchor_file(
                     path,
                     [get_topic("immigration")],
                     expected_sha256="0" * 64,
                     embedder=embedder,
                 )
 
-    def test_labse_scorer_rejects_partial_anchor_file(self):
+    def test_mpnet_scorer_rejects_partial_anchor_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "anchors.json"
             path.write_text(
@@ -538,7 +538,7 @@ class MeasurementTests(unittest.TestCase):
                 encoding="utf-8",
             )
             with self.assertRaisesRegex(ValueError, "incomplete"):
-                LaBSEStanceScorer.from_anchor_file(
+                MpnetStanceScorer.from_anchor_file(
                     path,
                     [get_topic("immigration")],
                     embedder=self.FakeEmbedder({}),
@@ -1214,9 +1214,9 @@ class RunnerTests(unittest.TestCase):
             )
         )
 
-    def test_labse_mode_generates_and_batches_standardized_stance_answers(self):
+    def test_mpnet_mode_generates_and_batches_standardized_stance_answers(self):
         class FakeSemanticScorer:
-            name = "labse_cosine:test"
+            name = "mpnet_cosine:test"
             requires_generated_statement = True
 
             def __init__(self):
@@ -1232,7 +1232,7 @@ class RunnerTests(unittest.TestCase):
             "model": "test-model",
             "api_key_env": "TEST_DISCUSSION_KEY",
         }
-        config["stance_measurement"] = {"backend": "labse", "model": "test"}
+        config["stance_measurement"] = {"backend": "mpnet", "model": "test"}
         scorer = FakeSemanticScorer()
         with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
             "agent_agora.experiments.runner.make_stance_scorer",
@@ -1247,7 +1247,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(complete.call_count, 40)
         self.assertEqual(len(scorer.batches), 2)
         self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))
-        self.assertEqual(result["experiment"]["scorer"], "labse_cosine:test")
+        self.assertEqual(result["experiment"]["scorer"], "mpnet_cosine:test")
         self.assertTrue(
             all(row["before"] == 0.25 and row["after"] == 0.25 for row in result["measurements"])
         )

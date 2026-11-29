@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and verify the pinned sentence-embedding model used by Agent Agora."""
+"""Download and verify the pinned MPNet model used by Agent Agora."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ def main() -> int:
     except ImportError:
         print(
             "Missing optional dependencies. From agent-agora/, run: "
-            "pip install -e '.[labse]'",
+            "pip install -e '.[mpnet]'",
             file=sys.stderr,
         )
         return 2

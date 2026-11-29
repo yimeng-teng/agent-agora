@@ -645,7 +645,7 @@ def _load_before_measurements(
         agent_id = str(row.get("id") or "").strip()
         issue = str(row.get("issue") or "").strip()
         statement = flatten_csv_text(row.get("statement"))
-        raw_score = row.get("labse", row.get("score"))
+        raw_score = row.get("mpnet", row.get("score"))
         try:
             score = float(raw_score)
         except (TypeError, ValueError) as exc:

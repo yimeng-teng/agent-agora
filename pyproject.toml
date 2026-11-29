@@ -12,7 +12,7 @@ authors = [{name = "Yimeng Teng"}]
 dependencies = []
 
 [project.optional-dependencies]
-labse = ["sentence-transformers>=3.0,<6"]
+mpnet = ["sentence-transformers>=3.0,<6"]
 analysis = ["matplotlib>=3.8,<4"]
 
 [project.scripts]
