@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download and verify the pinned LaBSE model used by Agent Agora."""
+"""Download and verify the pinned sentence-embedding model used by Agent Agora."""
 
 from __future__ import annotations
 
@@ -8,15 +8,15 @@ import sys
 from pathlib import Path
 
 
-MODEL_ID = "sentence-transformers/LaBSE"
-MODEL_REVISION = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
+MODEL_ID = "sentence-transformers/all-mpnet-base-v2"
+MODEL_REVISION = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CACHE_DIR = PROJECT_ROOT / "models" / "sentence-transformers"
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Download the pinned LaBSE snapshot and run a small embedding check."
+        description="Download the pinned MPNet snapshot and run a small embedding check."
     )
     parser.add_argument(
         "--cache-dir",
@@ -63,13 +63,13 @@ def main() -> int:
         local_files_only=args.local_files_only,
     )
     embedding = model.encode(
-        ["Agent Agora LaBSE download verification."],
+        ["Agent Agora MPNet download verification."],
         show_progress_bar=False,
     )
     shape = tuple(embedding.shape)
     if shape != (1, 768):
-        raise RuntimeError(f"unexpected LaBSE embedding shape: {shape!r}")
-    print("Verified LaBSE embedding shape: (1, 768)")
+        raise RuntimeError(f"unexpected MPNet embedding shape: {shape!r}")
+    print("Verified MPNet embedding shape: (1, 768)")
     return 0
 
 

@@ -183,7 +183,7 @@ class ExperimentRunner:
                 scorer,
                 on_item=lambda item: emit(
                     "before",
-                    "LaBSE scoring"
+                    "embedding scoring"
                     if item.get("scoring")
                     else f"stance {item['done']}/{item['total']}"
                     + (
@@ -325,7 +325,7 @@ class ExperimentRunner:
             threads=all_threads,
             on_item=lambda item: emit(
                 "after",
-                "LaBSE scoring"
+                "embedding scoring"
                 if item.get("scoring")
                 else f"stance {item['done']}/{item['total']}"
                 + (

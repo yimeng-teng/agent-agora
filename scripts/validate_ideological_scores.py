@@ -340,13 +340,22 @@ def load_anchors(args, issues):
     from agent_agora.measurement import make_stance_scorer
 
     topics = get_topics(sorted(issues))
+    model = args.model
+    if args.revision:
+        revision = args.revision
+    elif model == "sentence-transformers/all-mpnet-base-v2":
+        revision = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
+    elif model == "sentence-transformers/LaBSE":
+        revision = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
+    else:
+        revision = None
     scorer = make_stance_scorer(
         {
             "backend": "labse",
-            "model": "sentence-transformers/LaBSE",
+            "model": model,
             "device": args.device,
             "cache_dir": str((PROJECT_ROOT / "models" / "sentence-transformers").resolve()),
-            "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+            "revision": revision,
             "local_files_only": not args.allow_download,
             "anchor_file": str(args.anchor_file.expanduser().resolve()),
             "anchor_sha256": args.anchor_sha256,
@@ -429,7 +438,7 @@ def draw(rows, issues, agents, anchors, path, seed):
     ax[1, 1].set_title("D. Per-agent mean across issues")
     for a in (ax[0, 0], ax[0, 1], ax[1, 1]):
         a.axhline(0, color="grey", lw=0.7, zorder=0)
-        a.set_ylabel("LaBSE signed score")
+        a.set_ylabel("signed score")
     fig.savefig(path, dpi=180)
     plt.close(fig)
 
@@ -451,7 +460,9 @@ def main():
     p.add_argument("--anchor-file", type=Path, default=DEFAULT_ANCHOR_FILE)
     p.add_argument("--anchor-sha256", default=DEFAULT_ANCHOR_SHA256)
     p.add_argument("--skip-anchors", action="store_true")
-    p.add_argument("--device", default="cuda", help="LaBSE device for anchors (default: cuda)")
+    p.add_argument("--device", default="cuda", help="embedding device (default: cuda)")
+    p.add_argument("--model", default="sentence-transformers/all-mpnet-base-v2")
+    p.add_argument("--revision", default="")
     p.add_argument("--allow-download", action="store_true")
     p.add_argument("--min-agents", type=int, default=MIN_FORMAL_AGENTS)
     args = p.parse_args()

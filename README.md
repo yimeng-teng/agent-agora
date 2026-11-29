@@ -8,13 +8,13 @@ Python 3.10+. Working directory: `agent-agora/`.
 pip install -e .
 ```
 
-Optional LaBSE dependency:
+Optional sentence-embedding dependency (MPNet):
 
 ```bash
 pip install -e '.[labse]'
 ```
 
-Weights: [docs/labse_download.md](docs/labse_download.md) (run download before `local_files_only: true`).
+Weights: `python scripts/download_labse.py` (run before `local_files_only: true`).
 
 ## One run, in order
 
@@ -43,7 +43,7 @@ Fresh run: step 1 uses `profile_generation` (and `population`). **Resume** skips
 
 1. Set exact headcounts in `population` (four political groups; values are counts, not weights).
 
-2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): one **CCES complete-case respondent** per agent (weighted by survey `weight`, **without replacement**, `ideo5` matched to the political group, `caseid` retained). Names and `personality` are filled locally. Step 1 does **not** assign numeric issue stances; those come from later LLM answers + LaBSE.
+2. Profiles are always **local templates** (`profile_generation.backend` must be `template`): one **CCES complete-case respondent** per agent (weighted by survey `weight`, **without replacement**, `ideo5` matched to the political group, `caseid` retained). Names and `personality` are filled locally. Step 1 does **not** assign numeric issue stances; those come from later LLM answers + MPNet.
 
 Default pool: `data/ces25_complete.csv.gz` (see `dev/05_ces25_processing.md`). Build or refresh:
 
@@ -81,7 +81,7 @@ Minimal profile block:
 
 ## Run
 
-Fully local discussion + placeholder stance (fast smoke test): copy settings from `configs/example.json` but set `discussion_generation.backend` to `placeholder` and `stance_measurement.backend` to `placeholder` if you want zero OpenRouter/LaBSE.
+Fully local discussion + placeholder stance (fast smoke test): copy settings from `configs/example.json` but set `discussion_generation.backend` to `placeholder` and `stance_measurement.backend` to `placeholder` if you want zero OpenRouter/MPNet.
 
 Default command shape:
 
@@ -89,7 +89,7 @@ Default command shape:
 PYTHONPATH=src python -m agent_agora --config configs/example.json
 ```
 
-`configs/example.json` — template profiles, OpenRouter discussion, LaBSE stance, six issues.
+`configs/example.json` — template profiles, OpenRouter discussion, MPNet stance, six issues.
 
 `configs/openrouter_pilot.json` — template profiles, OpenRouter discussion only, one issue, smaller population:
 
@@ -158,12 +158,12 @@ python scripts/check_exported_stances.py \
 ```json
 "stance_measurement": {
   "backend": "labse",
-  "model": "sentence-transformers/LaBSE",
+  "model": "sentence-transformers/all-mpnet-base-v2",
   "anchor_file": "configs/ideological_anchors.json",
   "anchor_sha256": "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118",
   "device": "cuda",
   "cache_dir": "models/sentence-transformers",
-  "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+  "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
   "local_files_only": true
 }
 ```

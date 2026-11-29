@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate six-issue stance statements from exported profiles and score them with LaBSE."""
+"""Generate six-issue stance statements from exported profiles and score them with MPNet."""
 
 from __future__ import annotations
 
@@ -28,10 +28,10 @@ DEFAULT_ANCHOR_FILE = PROJECT_ROOT / "configs" / "ideological_anchors.json"
 DEFAULT_ANCHOR_SHA256 = "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118"
 DEFAULT_LABSE = {
     "backend": "labse",
-    "model": "sentence-transformers/LaBSE",
+    "model": "sentence-transformers/all-mpnet-base-v2",
     "device": "cuda",
     "cache_dir": str(DEFAULT_CACHE_DIR),
-    "revision": "836121a0533e5664b21c7aacc5d22951f2b8b25b",
+    "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "local_files_only": True,
     "anchor_file": str(DEFAULT_ANCHOR_FILE),
     "anchor_sha256": DEFAULT_ANCHOR_SHA256,
@@ -87,6 +87,16 @@ def parse_args() -> argparse.Namespace:
         "--anchor-sha256",
         default=DEFAULT_ANCHOR_SHA256,
         help="required SHA-256 of the frozen anchor JSON",
+    )
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_LABSE["model"],
+        help="sentence-transformers model id",
+    )
+    parser.add_argument(
+        "--revision",
+        default="",
+        help="HF revision pin; default LaBSE pin, empty for other models",
     )
     parser.add_argument(
         "--device",
@@ -173,8 +183,17 @@ def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list
 
 
 def _labse_config(args: argparse.Namespace) -> dict:
+    model = args.model
+    if args.revision:
+        revision = args.revision
+    elif model == DEFAULT_LABSE["model"]:
+        revision = DEFAULT_LABSE["revision"]
+    else:
+        revision = None
     return {
         **DEFAULT_LABSE,
+        "model": model,
+        "revision": revision,
         "device": args.device,
         "cache_dir": str(args.labse_cache_dir.expanduser().resolve()),
         "anchor_file": str(args.anchor_file.expanduser().resolve()),

@@ -51,8 +51,8 @@ class LaBSEStanceScorer:
     implementing :class:`SentenceEmbedder`.
     """
 
-    DEFAULT_MODEL = "sentence-transformers/LaBSE"
-    DEFAULT_REVISION = "836121a0533e5664b21c7aacc5d22951f2b8b25b"
+    DEFAULT_MODEL = "sentence-transformers/all-mpnet-base-v2"
+    DEFAULT_REVISION = "e8c3b32edf5434bc2275fc9bab85f82640a19130"
     requires_generated_statement = True
 
     def __init__(
