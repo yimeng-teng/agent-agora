@@ -24,7 +24,49 @@ const elements = {
   context: document.querySelector("#topic-context"),
   threads: document.querySelector("#thread-list"),
   stance: document.querySelector("#show-stance"),
+  runProgress: document.querySelector("#run-progress"),
 };
+
+function progressParts(progress) {
+  if (!progress) return null;
+  const done = progress.completed_writes ?? progress.completed_rounds;
+  const total = progress.total_writes ?? progress.total_rounds;
+  if (!Number.isFinite(done) || !Number.isFinite(total) || total <= 0) return null;
+  return {
+    done,
+    total,
+    phase: String(progress.phase ?? "").trim(),
+    percent: Math.min(100, Math.max(0, (done / total) * 100)),
+  };
+}
+
+function progressBarElement(parts, { compact = false, running = false } = {}) {
+  const wrap = document.createElement("div");
+  wrap.className = `progress${compact ? " compact" : ""}${running ? " running" : ""}`;
+  const track = document.createElement("div");
+  track.className = "progress-track";
+  track.setAttribute("role", "progressbar");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", String(parts.total));
+  track.setAttribute("aria-valuenow", String(parts.done));
+  track.setAttribute(
+    "aria-label",
+    compact ? `${parts.done} of ${parts.total} writes` : "Simulation progress"
+  );
+  const fill = document.createElement("div");
+  fill.className = "progress-fill";
+  fill.style.width = `${parts.percent}%`;
+  track.append(fill);
+  wrap.append(track);
+  if (!compact) {
+    const label = document.createElement("p");
+    label.className = "progress-label";
+    const phase = parts.phase ? ` · ${parts.phase}` : "";
+    label.textContent = `${parts.done}/${parts.total} writes (${Math.round(parts.percent)}%)${phase}`;
+    wrap.append(label);
+  }
+  return wrap;
+}
 
 async function loadRuns({ silent = false } = {}) {
   if (!silent) elements.runList.textContent = "Loading archives…";
@@ -104,6 +146,10 @@ function renderRunList() {
         : ` · ${run.thread_count} threads`;
     meta.append(dot, `${run.status} · seed ${run.seed}${turns}`);
     button.append(title, meta);
+    const parts = progressParts(progress);
+    if (parts && (run.status === "running" || run.status === "paused" || parts.done < parts.total)) {
+      button.append(progressBarElement(parts, { compact: true, running: run.status === "running" }));
+    }
     elements.runList.append(button);
   });
 }
@@ -164,6 +210,18 @@ function renderSelectedRun() {
   elements.meta.textContent = `Seed ${experiment.seed} · ${run.archive?.simulation_id ?? "unknown simulation"}`;
 
   const progress = run.progress;
+  const parts = progressParts(progress);
+  elements.runProgress.textContent = "";
+  if (parts && (run.status === "running" || run.status === "paused" || parts.done < parts.total)) {
+    elements.runProgress.classList.remove("hidden");
+    elements.runProgress.classList.toggle("running", run.status === "running");
+    elements.runProgress.append(
+      progressBarElement(parts, { running: run.status === "running" })
+    );
+  } else {
+    elements.runProgress.classList.add("hidden");
+    elements.runProgress.classList.remove("running");
+  }
   const writeDone = progress?.completed_writes ?? progress?.completed_rounds;
   const writeTotal = progress?.total_writes ?? progress?.total_rounds;
   const metrics = [
