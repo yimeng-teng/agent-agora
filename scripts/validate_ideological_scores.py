@@ -489,6 +489,18 @@ def main():
             f"| {LABEL[r['group']]} | `{r['mean']:+.4f}` | `{r['mean_abs']:.4f}` | "
             f"`{r['direction_accuracy']:.1%}` | {r['n_agents']} |"
         )
+    if rows and "intensity_label" in rows[0] and "direction" in rows[0]:
+        print("\n| Group | Direction vs group | Intensity vs group |")
+        print("|---|---:|---:|")
+        for group in GROUPS:
+            subset = [r for r in rows if r["group"] == group]
+            if not subset:
+                continue
+            want_dir = "liberal" if group.startswith("liberal") else "conservative"
+            want_int = "extreme" if group.endswith("extreme") else "moderate"
+            d_acc = avg([float(r["direction"] == want_dir) for r in subset])
+            i_acc = avg([float(r["intensity_label"] == want_int) for r in subset])
+            print(f"| {LABEL[group]} | `{d_acc:.1%}` | `{i_acc:.1%}` |")
     print(
         f"\nSpearman (agent means vs -2/-1/+1/+2): `{direction['spearman']:+.3f}` "
         f"[{direction['spearman_ci_low']:+.3f}, {direction['spearman_ci_high']:+.3f}]"

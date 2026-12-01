@@ -72,12 +72,19 @@ def measure_agent_stances(
         for agent in agents
         for topic in topics
     ]
-    scores = scorer.score_many([(statement, issue) for _, issue, statement in pending])
+    items = [(statement, issue) for _, issue, statement in pending]
+    if hasattr(scorer, "score_many_records"):
+        records = scorer.score_many_records(items)
+    else:
+        records = [
+            {"score": score} for score in scorer.score_many(items)
+        ]
     measurements: dict[str, dict[str, dict[str, Any]]] = {}
-    for (agent_id, issue, statement), score in zip(pending, scores, strict=True):
+    for (agent_id, issue, statement), record in zip(pending, records, strict=True):
         measurements.setdefault(agent_id, {})[issue] = {
             "statement": statement,
-            "score": score,
+            **record,
+            "score": record["score"],
         }
     return measurements
 

@@ -468,6 +468,40 @@ class MeasurementTests(unittest.TestCase):
         self.assertAlmostEqual(anchors["liberal"]["mpnet"], -1.0)
         self.assertAlmostEqual(anchors["conservative"]["mpnet"], 1.0)
 
+    def test_mpnet_scorer_labels_direction_and_intensity(self):
+        embedder = self.FakeEmbedder(
+            {
+                "left": [1.0, 0.0, 0.0],
+                "right": [0.0, 1.0, 0.0],
+                "left moderate": [1.0, 0.0, 0.0],
+                "left extreme": [1.0, 0.0, 1.0],
+                "right moderate": [0.0, 1.0, 0.0],
+                "right extreme": [0.0, 1.0, 1.0],
+                "soft right": [0.0, 1.0, 0.0],
+                "hard right": [0.0, 1.0, 1.0],
+            }
+        )
+        scorer = MpnetStanceScorer(
+            {"issue": [("left", "right")]},
+            intensity_templates={
+                "issue": (
+                    ("left moderate", "left extreme"),
+                    ("right moderate", "right extreme"),
+                )
+            },
+            embedder=embedder,
+        )
+        soft, hard = scorer.score_many_records(
+            [("soft right", "issue"), ("hard right", "issue")]
+        )
+        self.assertEqual(soft["direction_label"], "conservative")
+        self.assertEqual(hard["direction_label"], "conservative")
+        self.assertEqual(soft["intensity_label"], "moderate")
+        self.assertEqual(hard["intensity_label"], "extreme")
+        self.assertGreater(hard["intensity"], soft["intensity"])
+        self.assertGreater(hard["score"], soft["score"])
+        self.assertGreater(hard["score"], 0)
+
     def test_mpnet_scorer_rejects_unknown_issue(self):
         scorer = MpnetStanceScorer(
             {"known": [("left", "right")]},
@@ -1225,6 +1259,20 @@ class RunnerTests(unittest.TestCase):
             def score_many(self, items):
                 self.batches.append(list(items))
                 return [0.25] * len(items)
+
+            def score_many_records(self, items):
+                self.batches.append(list(items))
+                return [
+                    {
+                        "raw": 0.25,
+                        "direction": 0.25,
+                        "direction_label": "conservative",
+                        "intensity": 0.25,
+                        "intensity_label": "moderate",
+                        "score": 0.25,
+                    }
+                    for _ in items
+                ]
 
         config = json.loads(json.dumps(self.CONFIG))
         config["discussion_generation"] = {

@@ -43,6 +43,10 @@ CSV_FIELDS = [
     "ideo5",
     "issue",
     "mpnet_raw",
+    "mpnet_direction",
+    "direction",
+    "intensity",
+    "intensity_label",
     "mpnet",
     "statement",
 ]
@@ -182,6 +186,15 @@ def _load_checkpoint(path: Path | None, expected: list[tuple[str, str]]) -> list
     return load_ordered_csv_prefix(path, expected, accept=_accept_scored_row)
 
 
+def _apply_score_record(row: dict, record: dict) -> None:
+    row["mpnet_raw"] = record["raw"]
+    row["mpnet_direction"] = record["direction"]
+    row["direction"] = record["direction_label"]
+    row["intensity"] = record["intensity"]
+    row["intensity_label"] = record["intensity_label"]
+    row["mpnet"] = record["score"]
+
+
 def _embedder_config(args: argparse.Namespace) -> dict:
     model = args.model
     if args.revision:
@@ -213,10 +226,11 @@ def _rescore_csv(args: argparse.Namespace) -> int:
     issues = list(dict.fromkeys(row["issue"] for row in rows))
     topics = get_topics(issues)
     scorer = make_stance_scorer(_embedder_config(args), topics)
-    scored = scorer.score_many_with_raw([(row["statement"], row["issue"]) for row in rows])
-    for row, (raw, calibrated) in zip(rows, scored):
-        row["mpnet_raw"] = raw
-        row["mpnet"] = calibrated
+    records = scorer.score_many_records(
+        [(row["statement"], row["issue"]) for row in rows]
+    )
+    for row, record in zip(rows, records):
+        _apply_score_record(row, record)
         row["ideo5"] = row.get("ideo5", "")
     dest_csv = args.output_csv or path
     write_csv_atomic(dest_csv, CSV_FIELDS, rows)
@@ -260,8 +274,12 @@ def main() -> int:
         for topic in topics
     ]
     rows = _load_checkpoint(args.output_csv, expected)
-    for row in rows:
-        row["mpnet"] = scorer.calibrate_raw(float(row["mpnet_raw"]), row["issue"])
+    if rows:
+        records = scorer.score_many_records(
+            [(row["statement"], row["issue"]) for row in rows]
+        )
+        for row, record in zip(rows, records):
+            _apply_score_record(row, record)
     completed = len(rows)
     if args.output_csv and args.output_csv.exists():
         print(
@@ -293,25 +311,25 @@ def main() -> int:
                 failures.append(f"{agent.id}/{topic.slug}: empty statement")
                 print(f"{label} empty statement", flush=True)
                 continue
-            raw, measured = scorer.score_many_with_raw([(statement, topic.slug)])[0]
+            record = scorer.score_many_records([(statement, topic.slug)])[0]
             print(
-                f"{label} MPNet raw {raw:+.3f}  calibrated {measured:+.3f}",
+                f"{label} dir {record['direction']:+.3f} ({record['direction_label']})  "
+                f"int {record['intensity']:.3f} ({record['intensity_label']})  "
+                f"score {record['score']:+.3f}",
                 flush=True,
             )
-            rows.append(
-                {
-                    "id": agent.id,
-                    "caseid": caseid,
-                    "group": agent.group.value,
-                    "ideo5": ideo5,
-                    "issue": topic.slug,
-                    "mpnet_raw": raw,
-                    "mpnet": measured,
-                    "statement": statement,
-                }
-            )
+            row = {
+                "id": agent.id,
+                "caseid": caseid,
+                "group": agent.group.value,
+                "ideo5": ideo5,
+                "issue": topic.slug,
+                "statement": statement,
+            }
+            _apply_score_record(row, record)
+            rows.append(row)
             _write_outputs(args, rows, topics)
-            for name, value in (("mpnet_raw", raw), ("mpnet", measured)):
+            for name, value in (("mpnet_raw", record["raw"]), ("mpnet", record["score"])):
                 if not math.isfinite(value) or value < -1.0 or value > 1.0:
                     failures.append(
                         f"{agent.id}/{topic.slug}: {name} out of range ({value})"

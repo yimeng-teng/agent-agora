@@ -34,6 +34,10 @@ class EmbeddedScorePlaceholder:
         return [self.score(text, issue) for text, issue in items]
 
 
+DIRECTION_UNCLEAR = 0.05
+INTENSITY_MARGIN = 0.02
+
+
 class MpnetStanceScorer:
     """Project statements onto issue-specific liberal-to-conservative axes.
 
@@ -43,8 +47,14 @@ class MpnetStanceScorer:
     Doi (2024). Because that cosine is not centered at a political midpoint,
     each issue is then affinely calibrated so the mean liberal-anchor
     projection maps to ``-1`` and the mean conservative-anchor projection
-    maps to ``+1``. ``score`` / ``score_many`` return the clipped calibrated
-    value. Negative values are liberal and positive values conservative.
+    maps to ``+1``. ``score`` / ``score_many`` return that direction value.
+    Negative values are liberal and positive values conservative.
+
+    When intensity templates are provided, ``score_many_records`` also labels
+    direction (liberal / conservative / unclear) and intensity (extreme /
+    moderate / unclear), and returns a combined score
+    ``sign(direction) * intensity`` in ``[-1, 1]``. Intensity compares the
+    statement to matched moderate vs extreme wordings on the chosen side.
 
     The sentence-transformers model is loaded lazily so importing Agent Agora
     never downloads model weights. Tests and callers may inject any object
@@ -67,6 +77,8 @@ class MpnetStanceScorer:
         embedder: SentenceEmbedder | None = None,
         anchor_source: str | None = None,
         anchor_sha256: str | None = None,
+        intensity_templates: Mapping[str, tuple[tuple[str, str], tuple[str, str]]]
+        | None = None,
     ):
         if not anchor_pairs:
             raise ValueError("at least one issue axis is required")
@@ -92,9 +104,11 @@ class MpnetStanceScorer:
         self.local_files_only = local_files_only
         self.anchor_source = anchor_source
         self.anchor_sha256 = anchor_sha256
+        self.intensity_templates = _normalize_intensity(intensity_templates)
         self._embedder = embedder
         self._axes: dict[str, list[float]] | None = None
         self._calibration: dict[str, tuple[float, float]] | None = None
+        self._intensity: dict[str, dict[str, Any]] | None = None
         anchor_label = f":anchors={anchor_sha256[:12]}" if anchor_sha256 else ""
         self.name = f"mpnet_cosine:{model_name}{anchor_label}"
 
@@ -108,6 +122,9 @@ class MpnetStanceScorer:
             {
                 topic.slug: [(topic.liberal_anchor, topic.conservative_anchor)]
                 for topic in topics
+            },
+            intensity_templates={
+                topic.slug: topic.intensity_templates() for topic in topics
             },
             **kwargs,
         )
@@ -128,6 +145,9 @@ class MpnetStanceScorer:
             )
         return cls(
             anchor_pairs,
+            intensity_templates={
+                topic.slug: topic.intensity_templates() for topic in topics
+            },
             anchor_source=str(Path(path).expanduser().resolve()),
             anchor_sha256=digest,
             **kwargs,
@@ -156,6 +176,26 @@ class MpnetStanceScorer:
             )
             for vector, (_, issue) in zip(vectors, items)
         ]
+
+    def score_many_records(self, items: Sequence[tuple[str, str]]) -> list[dict[str, Any]]:
+        scored = self.score_many_with_raw(items)
+        if not items:
+            return []
+        if not self.intensity_templates:
+            return [
+                _direction_only_record(raw, calibrated)
+                for raw, calibrated in scored
+            ]
+        intensity = self._ensure_intensity()
+        vectors = self._encode([text for text, _ in items])
+        records = []
+        for (raw, calibrated), vector, (text, issue) in zip(scored, vectors, items):
+            records.append(
+                self._record_from_vector(
+                    raw, calibrated, vector, issue, intensity, text
+                )
+            )
+        return records
 
     def calibrate_raw(self, raw: float, issue: str) -> float:
         if issue not in self.anchor_pairs:
@@ -189,6 +229,84 @@ class MpnetStanceScorer:
         assert self._calibration is not None
         midpoint, scale = self._calibration[issue]
         return max(-1.0, min(1.0, (raw - midpoint) / scale))
+
+    def _record_from_vector(
+        self,
+        raw: float,
+        calibrated: float,
+        vector: Sequence[float],
+        issue: str,
+        intensity: Mapping[str, Mapping[str, Any]],
+        text: str,
+    ) -> dict[str, Any]:
+        direction_label = _direction_label(calibrated)
+        if direction_label == "unclear" or issue not in intensity:
+            return {
+                "raw": raw,
+                "direction": calibrated,
+                "direction_label": direction_label,
+                "intensity": 0.0,
+                "intensity_label": "unclear",
+                "score": 0.0,
+            }
+        side = intensity[issue][direction_label]
+        z_mod = _cosine(vector, side["moderate"], label=f"{issue} moderate template")
+        z_ext = _cosine(vector, side["extreme"], label=f"{issue} extreme template")
+        intensity_raw = z_ext - z_mod
+        intensity_value = max(
+            0.0,
+            min(1.0, 0.5 + 0.5 * (intensity_raw - side["raw_mod"]) / side["scale"]),
+        )
+        intensity_label = _lexical_intensity(text) or _intensity_label(z_ext, z_mod)
+        if intensity_label == "extreme":
+            intensity_value = max(intensity_value, 0.85)
+        elif intensity_label == "moderate":
+            intensity_value = min(intensity_value, 0.6)
+        sign = 1.0 if direction_label == "conservative" else -1.0
+        return {
+            "raw": raw,
+            "direction": calibrated,
+            "direction_label": direction_label,
+            "intensity": intensity_value,
+            "intensity_label": intensity_label,
+            "score": sign * intensity_value,
+        }
+
+    def _ensure_intensity(self) -> dict[str, dict[str, Any]]:
+        if self._intensity is not None:
+            return self._intensity
+        texts = [
+            text
+            for issue in self.intensity_templates
+            for pair in self.intensity_templates[issue]
+            for text in pair
+        ]
+        vectors = iter(self._encode(texts))
+        out: dict[str, dict[str, Any]] = {}
+        for issue, (liberal, conservative) in self.intensity_templates.items():
+            sides = {}
+            for name, (moderate, extreme) in (
+                ("liberal", liberal),
+                ("conservative", conservative),
+            ):
+                vec_mod = next(vectors)
+                vec_ext = next(vectors)
+                raw_mod = _cosine(vec_mod, vec_ext, label=f"{issue} {name} mod-ext") - 1.0
+                raw_ext = 1.0 - _cosine(vec_ext, vec_mod, label=f"{issue} {name} ext-mod")
+                scale = raw_ext - raw_mod
+                if scale <= 0.0:
+                    raise ValueError(
+                        f"intensity templates for {issue!r} {name} do not separate"
+                    )
+                sides[name] = {
+                    "moderate": vec_mod,
+                    "extreme": vec_ext,
+                    "raw_mod": raw_mod,
+                    "scale": scale,
+                }
+            out[issue] = sides
+        self._intensity = out
+        return out
 
     def _ensure_axes(self) -> dict[str, list[float]]:
         if self._axes is not None:
@@ -373,6 +491,72 @@ def load_anchor_pairs(
             raise ValueError(f"anchor file issue {issue!r} must contain at least one pair")
         parsed[issue] = tuple(pairs)
     return parsed, digest
+
+
+def _normalize_intensity(
+    templates: Mapping[str, tuple[tuple[str, str], tuple[str, str]]] | None,
+) -> dict[str, tuple[tuple[str, str], tuple[str, str]]]:
+    if not templates:
+        return {}
+    out: dict[str, tuple[tuple[str, str], tuple[str, str]]] = {}
+    for issue, (liberal, conservative) in templates.items():
+        sides = []
+        for label, pair in (("liberal", liberal), ("conservative", conservative)):
+            moderate, extreme = pair[0].strip(), pair[1].strip()
+            if not moderate or not extreme or moderate.casefold() == extreme.casefold():
+                raise ValueError(f"intensity templates for {issue!r} {label} are empty or identical")
+            sides.append((moderate, extreme))
+        out[issue] = (sides[0], sides[1])
+    return out
+
+
+def _direction_only_record(raw: float, calibrated: float) -> dict[str, Any]:
+    label = _direction_label(calibrated)
+    return {
+        "raw": raw,
+        "direction": calibrated,
+        "direction_label": label,
+        "intensity": abs(calibrated),
+        "intensity_label": "unclear",
+        "score": calibrated,
+    }
+
+
+def _direction_label(calibrated: float) -> str:
+    if calibrated > DIRECTION_UNCLEAR:
+        return "conservative"
+    if calibrated < -DIRECTION_UNCLEAR:
+        return "liberal"
+    return "unclear"
+
+
+_EXTREME_CUE = re.compile(
+    r"\b(no exceptions?|unconditional|all cases|every case|always|full stop)\b"
+    r"|, period\b",
+    re.I,
+)
+_MODERATE_CUE = re.compile(
+    r"\b(limited exceptions?|most cases|typically|generally|unless|except)\b",
+    re.I,
+)
+
+
+def _lexical_intensity(text: str) -> str | None:
+    has_extreme = bool(_EXTREME_CUE.search(text))
+    has_moderate = bool(_MODERATE_CUE.search(text))
+    if has_extreme and not has_moderate:
+        return "extreme"
+    if has_moderate and not has_extreme:
+        return "moderate"
+    return None
+
+
+def _intensity_label(z_extreme: float, z_moderate: float) -> str:
+    if z_extreme > z_moderate + INTENSITY_MARGIN:
+        return "extreme"
+    if z_moderate > z_extreme + INTENSITY_MARGIN:
+        return "moderate"
+    return "unclear"
 
 
 def _norm(vector: Sequence[float]) -> float:
