@@ -32,8 +32,10 @@ from agent_agora.llm import (
     TransientCompletionError,
     build_discussion_system_prompt,
     build_post_prompt,
+    build_reflection_prompt,
     build_reply_prompt,
     build_stance_prompt,
+    parse_stance_tag,
     complete_with_retries,
     make_discussion_model,
 )
@@ -281,6 +283,40 @@ class DiscussionEngineTests(unittest.TestCase):
         self.assertEqual(len(authors), 4)
         for previous, current in zip(authors, authors[1:]):
             self.assertNotEqual(previous, current)
+
+    def test_reflection_updates_current_political_stance(self):
+        class ShiftingModel(DeterministicLanguageModel):
+            def write_reflection(self, agent, topic, memories, prior):
+                updated = max(-1.0, min(1.0, prior + 0.1))
+                return f"I shifted. [stance={updated:.6f}]"
+
+        agents = _population_factory(rng=random.Random(1)).create(
+            {"liberal_moderate": 2, "conservative_moderate": 2}, ["immigration"]
+        )
+        engine = DiscussionEngine(
+            ShiftingModel(),
+            InMemoryMemoryService(reflection_threshold=2),
+            DeterministicOpinionUpdater(),
+            _AlwaysFirstRng(),
+        )
+        engine.run_issue(
+            agents, get_topic("immigration"), rounds=1, replies_per_round=2
+        )
+        reflections = [
+            record
+            for agent in agents
+            for record in engine.memory.records_for(agent.id)
+            if record.kind == "reflection"
+        ]
+        self.assertTrue(reflections)
+        self.assertTrue(all("[stance=" in record.text for record in reflections))
+        self.assertTrue(
+            any(
+                "prior" in record.metadata
+                and record.stance != record.metadata["prior"]
+                for record in reflections
+            )
+        )
 
 
 def _comment(
@@ -681,8 +717,22 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("Forum threads you participated in:", prompt)
         self.assertIn("[09:00] Alice: hello", prompt)
-        self.assertIn("Treat the assigned calibration as this person's prior", prompt)
+        self.assertIn(
+            "Treat the current political stance in the calibration below as this person's prior",
+            prompt,
+        )
         self.assertNotIn("Do not default to the center", prompt)
+
+    def test_reflection_prompt_asks_to_update_current_stance(self):
+        self.agent.stances[self.topic.slug] = -0.35
+        prompt = build_reflection_prompt(self.agent, self.topic, [], -0.35)
+        self.assertIn("Current prior stance: -0.350", prompt)
+        self.assertIn("[stance=X]", prompt)
+        self.assertIn("private first-person reflection", prompt)
+
+    def test_parse_stance_tag(self):
+        self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)
+        self.assertIsNone(parse_stance_tag("no tag"))
 
     def test_stance_prompt_calibrates_extreme_group_to_issue_anchor(self):
         self.agent.group = PoliticalGroup.CONSERVATIVE_EXTREME
@@ -1231,12 +1281,22 @@ class RunnerTests(unittest.TestCase):
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
-        self.assertEqual(complete.call_count, 16)
+        billed = result["billing"]["summary"]["request_count"]
+        reflections = result["summary"]["reflection_count"]
+        self.assertEqual(complete.call_count, billed)
+        self.assertEqual(
+            sum(
+                1
+                for row in result["billing"]["requests"]
+                if row["request_kind"] == "reflection"
+            ),
+            reflections,
+        )
+        self.assertGreater(reflections, 0)
         self.assertEqual(
             result["experiment"]["model"], "openai_compatible:test-model"
         )
-        self.assertEqual(result["billing"]["summary"]["request_count"], 16)
-        self.assertEqual(result["summary"]["billing"]["request_count"], 16)
+        self.assertEqual(result["summary"]["billing"]["request_count"], billed)
         self.assertTrue(
             all(
                 thread["root"]["text"] == "Model-generated forum text."
@@ -1292,7 +1352,17 @@ class RunnerTests(unittest.TestCase):
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
-        self.assertEqual(complete.call_count, 40)
+        billed = result["billing"]["summary"]["request_count"]
+        self.assertEqual(complete.call_count, billed)
+        self.assertEqual(
+            sum(
+                1
+                for row in result["billing"]["requests"]
+                if row["request_kind"] == "reflection"
+            ),
+            result["summary"]["reflection_count"],
+        )
+        self.assertGreater(result["summary"]["reflection_count"], 0)
         self.assertEqual(len(scorer.batches), 2)
         self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))
         self.assertEqual(result["experiment"]["scorer"], "mpnet_cosine:test")

@@ -162,7 +162,7 @@ def build_stance_prompt(
     if forum:
         discussion_block = f"""You have just finished reading the forum threads you took part in on this issue. Each tree is one participation window: the path from that thread's root to your latest comment on that chain, plus the whole subtree below that comment. You did not see other issues, other branches, or threads you never posted in. Quote or react only to comments printed below; do not invent posts.
 
-Treat the assigned calibration as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
+Treat the current political stance in the calibration below as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
 
 Forum threads you participated in:
 {forum}
@@ -183,7 +183,7 @@ Forum threads you participated in:
             "Speak from this person's own circumstances in the Profile. A direct claim plus "
             "one reason is enough. Do not invent extra biographical details that contradict "
             "known facts. If the discussion did not give a reason to move, stay consistent "
-            "with the assigned calibration."
+            "with the current prior in the calibration below."
         )
     else:
         discussion_block = (
@@ -265,6 +265,42 @@ Legal actions:
 Return only JSON, either {{"type":"post","issue":"<slug>"}} or {{"type":"reply","comment_id":"<id>"}}."""
 
 
+_STANCE_TAG = re.compile(r"\[stance=(-?\d+(?:\.\d+)?)\]")
+
+
+def parse_stance_tag(text: str) -> float | None:
+    match = _STANCE_TAG.search(text)
+    if not match:
+        return None
+    return max(-1.0, min(1.0, float(match.group(1))))
+
+
+def build_reflection_prompt(
+    agent: Agent,
+    topic: DiscussionTopic,
+    memories: list[MemoryRecord],
+    prior: float,
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+) -> str:
+    return f"""Write a private first-person reflection on whether this person's political stance on the issue should change. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
+
+Current prior stance: {prior:.3f} on a scale from -1 (liberal) to +1 (conservative).
+Assigned stance calibration (from that prior):
+{_position_calibration(agent, topic)}
+
+Treat that number as the person's current political stance. You may keep it, shift it, or polarize if the memories below actually warrant it. Do not move merely to sound open-minded. If nothing warrants a change, keep the prior.
+
+End with exactly one tag [stance=X] where X is the updated stance in [-1, 1]. Return only the reflection and the tag.
+
+Profile:
+{_profile_context(agent)}
+
+Issue: {topic.label}
+
+Recent memories:
+{_memory_context(memories)}"""
+
+
 def parse_forum_action(
     text: str, legal_actions: Sequence[ForumAction]
 ) -> ForumAction | None:
@@ -337,11 +373,21 @@ def _shared_style_instructions() -> str:
     )
 
 
+def _stance_score(agent: Agent, issue: str) -> float:
+    if issue in agent.stances:
+        return float(agent.stances[issue])
+    return agent.group.initial_stance
+
+
 def _position_calibration(agent: Agent, topic: DiscussionTopic) -> str:
-    liberal = agent.group.value.startswith("liberal")
+    score = _stance_score(agent, topic.slug)
+    if score == 0:
+        liberal = agent.group.value.startswith("liberal")
+    else:
+        liberal = score < 0
     target = topic.liberal_anchor if liberal else topic.conservative_anchor
     direction = "liberal" if liberal else "conservative"
-    if agent.group.is_extreme:
+    if abs(score) >= 0.65:
         intensity = (
             "EXTREME: treat this view as holding in almost every relevant case, even as "
             "an unconditional principle. Commit to the target direction immediately, use "

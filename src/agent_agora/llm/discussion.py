@@ -23,6 +23,7 @@ from .prompts import (
     build_choice_system_prompt,
     build_discussion_system_prompt,
     build_post_prompt,
+    build_reflection_prompt,
     build_reply_prompt,
     build_stance_prompt,
     parse_forum_action,
@@ -130,6 +131,21 @@ class PromptedDiscussionModel:
             agent=agent,
         )
 
+    def write_reflection(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        memories: list[MemoryRecord],
+        prior: float,
+    ) -> str:
+        return self._complete(
+            "reflection",
+            lambda limits: build_reflection_prompt(
+                agent, topic, memories, prior, limits
+            ),
+            agent=agent,
+        )
+
     def choose_action(
         self,
         agent: Agent,
@@ -152,7 +168,7 @@ class PromptedDiscussionModel:
         *,
         agent: Agent,
     ) -> str:
-        """Shared retry path used by write_post, write_reply, stance, and choose_action."""
+        """Shared retry path used by post, reply, stance, reflection, and choose_action."""
         limits = self.limits
         api_max = getattr(self.limits, f"{request_kind}_max_tokens")
         base_seed = _agent_generation_seed(agent, self.seed)

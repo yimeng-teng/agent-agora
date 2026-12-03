@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ..domain import Agent, Comment, DiscussionTopic, ForumAction, MemoryRecord, Thread
-from ..llm import LanguageModel
+from ..llm import LanguageModel, parse_stance_tag
 from ..memory import MemoryService
 
 
@@ -181,8 +181,7 @@ class DiscussionEngine:
                     "thread": thread,
                 },
             )
-            if self.memory.reflect_if_needed(agent, issue) is not None:
-                self._notify("reflection", {"agent_id": agent.id, "issue": issue})
+            self._reflect(agent, topic)
             parent = reply
         return thread
 
@@ -353,8 +352,7 @@ class DiscussionEngine:
                 "thread": thread,
             },
         )
-        if self.memory.reflect_if_needed(agent, parent.issue) is not None:
-            self._notify("reflection", {"agent_id": agent.id, "issue": parent.issue})
+        self._reflect(agent, topic_by_slug[parent.issue])
 
     def _locate(self, threads: list[Thread], comment_id: str | None) -> tuple[Thread, Comment]:
         if not comment_id:
@@ -376,6 +374,33 @@ class DiscussionEngine:
         if not candidates:
             candidates = agents
         return self.rng.choice(candidates)
+
+    def _reflect(self, agent: Agent, topic: DiscussionTopic) -> None:
+        recent = self.memory.reflection_batch(agent, topic.slug)
+        if recent is None:
+            return
+        prior = agent.stance_for(topic.slug)
+        text = self.model.write_reflection(agent, topic, recent, prior)
+        parsed = parse_stance_tag(text)
+        updated = prior if parsed is None else parsed
+        agent.stances[topic.slug] = updated
+        self.memory.add(
+            MemoryRecord(
+                id=f"{agent.id}_{topic.slug}_reflection_{len(self.memory.records_for(agent.id)) + 1}",
+                agent_id=agent.id,
+                issue=topic.slug,
+                kind="reflection",
+                text=text,
+                stance=updated,
+                importance=1.0,
+                metadata={
+                    "prior": prior,
+                    "evidence_ids": [record.id for record in recent],
+                },
+            )
+        )
+        self.memory.mark_reflected(agent, topic.slug)
+        self._notify("reflection", {"agent_id": agent.id, "issue": topic.slug})
 
     def _notify(self, kind: str, payload: dict[str, Any]) -> None:
         if self.on_event is not None:

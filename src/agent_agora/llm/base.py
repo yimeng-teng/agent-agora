@@ -31,3 +31,11 @@ class LanguageModel(Protocol):
         catalog: Sequence[Mapping[str, Any]],
     ) -> ForumAction | None: ...
 
+    def write_reflection(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        memories: list[MemoryRecord],
+        prior: float,
+    ) -> str: ...
+

@@ -17,9 +17,11 @@ from .prompts import (
     build_choice_system_prompt,
     build_discussion_system_prompt,
     build_post_prompt,
+    build_reflection_prompt,
     build_reply_prompt,
     build_stance_prompt,
     parse_forum_action,
+    parse_stance_tag,
 )
 
 __all__ = [
@@ -40,7 +42,9 @@ __all__ = [
     "build_choice_prompt",
     "parse_forum_action",
     "build_post_prompt",
+    "build_reflection_prompt",
     "build_reply_prompt",
     "build_stance_prompt",
+    "parse_stance_tag",
 ]
 

@@ -44,6 +44,18 @@ class DeterministicLanguageModel:
             return replies[0]
         return legal_actions[0]
 
+    def write_reflection(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        memories: list[MemoryRecord],
+        prior: float,
+    ) -> str:
+        return (
+            f"I weighed what I just saw on {topic.label.lower()}. "
+            f"[stance={prior:.6f}]"
+        )
+
     def answer_stance_question(
         self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""
     ) -> str:

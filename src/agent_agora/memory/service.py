@@ -12,7 +12,11 @@ class MemoryService(Protocol):
 
     def retrieve(self, agent: Agent, issue: str, query: str, limit: int = 5) -> list[MemoryRecord]: ...
 
-    def reflect_if_needed(self, agent: Agent, issue: str) -> MemoryRecord | None: ...
+    def reflection_batch(self, agent: Agent, issue: str) -> list[MemoryRecord] | None: ...
+
+    def mark_reflected(self, agent: Agent, issue: str) -> None: ...
+
+    def records_for(self, agent_id: str) -> list[MemoryRecord]: ...
 
 
 class InMemoryMemoryService:
@@ -42,26 +46,23 @@ class InMemoryMemoryService:
         ranked = sorted(enumerate(candidates), key=score, reverse=True)
         return [record for _, record in ranked[:limit]]
 
-    def reflect_if_needed(self, agent: Agent, issue: str) -> MemoryRecord | None:
-        issue_records = [record for record in self._records[agent.id] if record.issue == issue and record.kind != "reflection"]
-        key = (agent.id, issue)
-        if len(issue_records) - self._last_reflected_count[key] < self.reflection_threshold:
+    def _issue_records(self, agent_id: str, issue: str) -> list[MemoryRecord]:
+        return [
+            record
+            for record in self._records[agent_id]
+            if record.issue == issue and record.kind != "reflection"
+        ]
+
+    def reflection_batch(self, agent: Agent, issue: str) -> list[MemoryRecord] | None:
+        records = self._issue_records(agent.id, issue)
+        if len(records) - self._last_reflected_count[(agent.id, issue)] < self.reflection_threshold:
             return None
-        recent = issue_records[-self.reflection_threshold :]
-        mean_stance = sum(record.stance for record in recent) / len(recent)
-        reflection = MemoryRecord(
-            id=f"{agent.id}_{issue}_reflection_{len(self._records[agent.id]) + 1}",
-            agent_id=agent.id,
-            issue=issue,
-            kind="reflection",
-            text=f"Recent arguments on {issue} average to stance {mean_stance:.3f}.",
-            stance=mean_stance,
-            importance=1.0,
-            metadata={"evidence_ids": [record.id for record in recent]},
+        return records[-self.reflection_threshold :]
+
+    def mark_reflected(self, agent: Agent, issue: str) -> None:
+        self._last_reflected_count[(agent.id, issue)] = len(
+            self._issue_records(agent.id, issue)
         )
-        self.add(reflection)
-        self._last_reflected_count[key] = len(issue_records)
-        return reflection
 
     def records_for(self, agent_id: str) -> list[MemoryRecord]:
         return list(self._records[agent_id])
