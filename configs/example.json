@@ -13,11 +13,8 @@
   },
   "issues": [
     "government_assistance",
-    "business_regulation",
-    "religion_and_government",
     "abortion_rights",
-    "immigration",
-    "same_sex_marriage"
+    "immigration"
   ],
   "rounds_per_issue": 2,
   "replies_per_round": 4,

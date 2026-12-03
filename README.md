@@ -89,7 +89,7 @@ Default command shape:
 PYTHONPATH=src python -m agent_agora --config configs/example.json
 ```
 
-`configs/example.json` — template profiles, OpenRouter discussion, MPNet stance, six issues.
+`configs/example.json` — template profiles, OpenRouter discussion, MPNet stance, three issues.
 
 `configs/openrouter_pilot.json` — template profiles, OpenRouter discussion only, one issue, smaller population:
 

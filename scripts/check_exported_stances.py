@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate six-issue stance statements from exported profiles and score them with MPNet."""
+"""Generate stance statements from exported profiles and score them with MPNet."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from agent_agora.atomic import write_text_atomic
-from agent_agora.domain import TOPICS, Agent, PoliticalGroup, get_topics
+from agent_agora.domain import EXPERIMENT_ISSUES, Agent, PoliticalGroup, get_topics
 from agent_agora.environment import load_env_file
 from agent_agora.llm import make_discussion_model
 from agent_agora.measurement import make_stance_scorer
@@ -58,8 +58,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--issues",
         nargs="+",
-        default=list(TOPICS),
-        help="issue slugs (default: all six topics)",
+        default=list(EXPERIMENT_ISSUES),
+        help="issue slugs (default: experiment issues)",
     )
     parser.add_argument(
         "--backend",

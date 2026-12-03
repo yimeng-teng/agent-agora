@@ -20,7 +20,15 @@ from agent_agora.experiments import ExperimentRunner
 from agent_agora.memory import InMemoryMemoryService
 from agent_agora.environment import load_env_file
 from agent_agora.measurement import MpnetStanceScorer, classify_outcome
-from agent_agora.domain import Comment, OpinionOutcome, PoliticalGroup, Thread, TOPICS, get_topic
+from agent_agora.domain import (
+    EXPERIMENT_ISSUES,
+    Comment,
+    OpinionOutcome,
+    PoliticalGroup,
+    Thread,
+    TOPICS,
+    get_topic,
+)
 from agent_agora.llm import (
     CompletionResponse,
     CompletionTokenLimitError,
@@ -630,6 +638,10 @@ class TopicTests(unittest.TestCase):
         )
         self.assertEqual(get_topic("immigration").source_question_id, "LEGALIMMIGAMT")
         self.assertEqual(get_topic("abortion_rights").source_question_id, "ABRTLGL")
+        self.assertEqual(
+            list(EXPERIMENT_ISSUES),
+            ["government_assistance", "abortion_rights", "immigration"],
+        )
 
     def test_unknown_topic_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "unknown discussion topic"):

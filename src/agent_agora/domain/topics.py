@@ -122,6 +122,12 @@ TOPICS: dict[str, DiscussionTopic] = {
     ),
 }
 
+EXPERIMENT_ISSUES = (
+    "government_assistance",
+    "abortion_rights",
+    "immigration",
+)
+
 
 def get_topic(slug: str) -> DiscussionTopic:
     try:

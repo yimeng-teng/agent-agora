@@ -7,7 +7,7 @@ from .models import (
     PoliticalGroup,
     Thread,
 )
-from .topics import DiscussionTopic, TOPICS, get_topic, get_topics
+from .topics import DiscussionTopic, EXPERIMENT_ISSUES, TOPICS, get_topic, get_topics
 
 __all__ = [
     "Agent",
@@ -17,6 +17,7 @@ __all__ = [
     "MemoryRecord",
     "OpinionOutcome",
     "PoliticalGroup",
+    "EXPERIMENT_ISSUES",
     "TOPICS",
     "Thread",
     "get_topic",
