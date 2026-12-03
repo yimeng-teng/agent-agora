@@ -258,10 +258,6 @@ class MpnetStanceScorer:
             min(1.0, 0.5 + 0.5 * (intensity_raw - side["raw_mod"]) / side["scale"]),
         )
         intensity_label = _lexical_intensity(text) or _intensity_label(z_ext, z_mod)
-        if intensity_label == "extreme":
-            intensity_value = max(intensity_value, 0.85)
-        elif intensity_label == "moderate":
-            intensity_value = min(intensity_value, 0.6)
         sign = 1.0 if direction_label == "conservative" else -1.0
         return {
             "raw": raw,

@@ -721,6 +721,8 @@ class DiscussionPromptTests(unittest.TestCase):
             "Treat the current political stance in the calibration below as this person's prior",
             prompt,
         )
+        self.assertIn("The calibration is a prior, not a cap", prompt)
+        self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
 
     def test_reflection_prompt_asks_to_update_current_stance(self):

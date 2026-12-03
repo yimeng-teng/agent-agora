@@ -174,16 +174,15 @@ Forum threads you participated in:
             "do not insult, mock, or personally attack other people."
         )
         intensity = (
-            "For an extreme prior, start with a clear policy direction; only qualify or "
-            "move if the printed discussion actually warrants it. For a moderate prior, "
-            "still choose a direction clearly; at most one bounded scope qualification is "
-            "allowed."
+            "State a clear policy direction. The calibration is a prior, not a cap: the "
+            "printed discussion may leave it unchanged, shift it, or polarize it. A "
+            "moderate answer may include at most one bounded scope qualification."
         )
         check = (
             "Speak from this person's own circumstances in the Profile. A direct claim plus "
             "one reason is enough. Do not invent extra biographical details that contradict "
-            "known facts. If the discussion did not give a reason to move, stay consistent "
-            "with the current prior in the calibration below."
+            "known facts. Do not keep the prior merely because changing it would need an "
+            "explicit justification."
         )
     else:
         discussion_block = (
