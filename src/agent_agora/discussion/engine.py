@@ -49,12 +49,11 @@ class DiscussionEngine:
         should_pause: Callable[[], bool] | None = None,
         pause_after_writes: int | None = None,
     ) -> tuple[list[Thread], bool]:
-        """Open one thread, discuss only that thread for k replies, then the next.
+        """Open up to max_posts threads, then discuss them in parallel.
 
-        k is derived from max_posts and total_writes: leftover replies go to the
-        earliest threads. New posts rotate through topics. Choice context is the
-        current thread only (empty while opening a post). Writes are one at a
-        time so each reply sees the whole current tree.
+        Each batch assigns disjoint agents to threads. An agent only sees the
+        thread they were assigned; they never see other threads. Reply counts
+        per agent and per thread need not be equal.
         """
         if max_posts < 1 or total_writes < 1 or parallelism < 1:
             raise ValueError("max_posts, total_writes, and parallelism must be positive")
@@ -71,23 +70,25 @@ class DiscussionEngine:
         writes_this = 0
         while writes < total_writes:
             remaining = total_writes - writes
-            phase = _forum_phase(threads, topics, max_posts, total_writes)
-            if phase.kind == "done" or not phase.actions:
-                break
-            legal = phase.actions
-            n_actors = min(parallelism, remaining, len(agents), phase.slots)
+            pause_left = None
             if pause_after_writes is not None:
-                left = pause_after_writes - writes_this
-                if left <= 0:
+                pause_left = pause_after_writes - writes_this
+                if pause_left <= 0:
                     return threads, True
-                n_actors = min(n_actors, left)
-            if n_actors < 1:
+            jobs = self._next_jobs(
+                agents,
+                topics,
+                threads,
+                max_posts=max_posts,
+                remaining=remaining,
+                parallelism=parallelism,
+                names=names,
+                pause_left=pause_left,
+            )
+            if not jobs:
                 break
-            actors = self.rng.sample(agents, k=n_actors)
-            visible = [phase.thread] if phase.thread is not None else []
-            catalog = _catalog(visible, names)
-            choices = self._choose_parallel(actors, legal, catalog)
-            planned = self._resolve_choices(choices, legal, remaining)
+            choices = self._choose_jobs(jobs)
+            planned = self._resolve_jobs(choices, jobs, remaining)
             if not planned:
                 break
             texts = self._generate_parallel(planned, topic_by_slug, threads, names)
@@ -191,21 +192,94 @@ class DiscussionEngine:
             parent = reply
         return thread
 
-    def _choose_parallel(
+    def _next_jobs(
         self,
-        actors: Sequence[Agent],
-        legal: Sequence[ForumAction],
-        catalog: list[dict[str, Any]],
+        agents: Sequence[Agent],
+        topics: Sequence[DiscussionTopic],
+        threads: Sequence[Thread],
+        *,
+        max_posts: int,
+        remaining: int,
+        parallelism: int,
+        names: dict[str, str],
+        pause_left: int | None,
+    ) -> list[tuple[Agent, list[ForumAction], list[dict[str, Any]]]]:
+        cap = remaining if pause_left is None else min(remaining, pause_left)
+        if cap < 1 or not topics:
+            return []
+        if len(threads) < max_posts:
+            return self._post_jobs(agents, topics, threads, max_posts, cap, parallelism)
+        return self._reply_jobs(agents, threads, cap, parallelism, names)
+
+    def _post_jobs(
+        self,
+        agents: Sequence[Agent],
+        topics: Sequence[DiscussionTopic],
+        threads: Sequence[Thread],
+        max_posts: int,
+        cap: int,
+        parallelism: int,
+    ) -> list[tuple[Agent, list[ForumAction], list[dict[str, Any]]]]:
+        need = min(max_posts - len(threads), cap, parallelism, len(agents))
+        if need < 1:
+            return []
+        actors = self.rng.sample(list(agents), k=need)
+        jobs = []
+        for offset, agent in enumerate(actors):
+            issue = topics[(len(threads) + offset) % len(topics)].slug
+            jobs.append((agent, [ForumAction("post", issue)], []))
+        return jobs
+
+    def _reply_jobs(
+        self,
+        agents: Sequence[Agent],
+        threads: Sequence[Thread],
+        cap: int,
+        parallelism: int,
+        names: dict[str, str],
+    ) -> list[tuple[Agent, list[ForumAction], list[dict[str, Any]]]]:
+        n_threads = len(threads)
+        if n_threads < 1:
+            return []
+        per = min(parallelism // n_threads, len(agents) // n_threads, cap // n_threads)
+        if per >= 1:
+            actors = self.rng.sample(list(agents), k=n_threads * per)
+            jobs = []
+            for index, thread in enumerate(threads):
+                legal = _reply_actions(thread)
+                catalog = _catalog([thread], names)
+                start = index * per
+                for agent in actors[start : start + per]:
+                    jobs.append((agent, legal, catalog))
+            return jobs
+        n = min(cap, parallelism, len(agents), n_threads)
+        if n < 1:
+            return []
+        actors = self.rng.sample(list(agents), k=n)
+        ranked = sorted(threads, key=lambda thread: (len(thread.comments), thread.id))
+        jobs = []
+        for agent, thread in zip(actors, ranked, strict=False):
+            jobs.append((agent, _reply_actions(thread), _catalog([thread], names)))
+        return jobs
+
+    def _choose_jobs(
+        self,
+        jobs: Sequence[tuple[Agent, list[ForumAction], list[dict[str, Any]]]],
     ) -> list[tuple[Agent, ForumAction | None]]:
-        def choose(agent: Agent) -> tuple[Agent, ForumAction | None]:
+        def choose(
+            job: tuple[Agent, list[ForumAction], list[dict[str, Any]]],
+        ) -> tuple[Agent, ForumAction | None]:
+            agent, legal, catalog = job
+            if not legal:
+                return agent, None
             if len(legal) == 1:
                 return agent, legal[0]
             return agent, self.model.choose_action(agent, legal, catalog)
 
-        if len(actors) == 1:
-            return [choose(actors[0])]
-        with ThreadPoolExecutor(max_workers=len(actors)) as pool:
-            return list(pool.map(choose, actors))
+        if len(jobs) == 1:
+            return [choose(jobs[0])]
+        with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+            return list(pool.map(choose, jobs))
 
     def _generate_parallel(
         self,
@@ -232,18 +306,18 @@ class DiscussionEngine:
         with ThreadPoolExecutor(max_workers=len(planned)) as pool:
             return list(pool.map(generate, planned))
 
-    def _resolve_choices(
+    def _resolve_jobs(
         self,
         choices: Sequence[tuple[Agent, ForumAction | None]],
-        legal: Sequence[ForumAction],
+        jobs: Sequence[tuple[Agent, list[ForumAction], list[dict[str, Any]]]],
         remaining: int,
     ) -> list[tuple[Agent, ForumAction]]:
         planned: list[tuple[Agent, ForumAction]] = []
-        for agent, action in sorted(choices, key=lambda item: item[0].id):
+        for (agent, action), (_, legal, _) in zip(choices, jobs, strict=True):
             if len(planned) >= remaining:
                 break
             if action is None or action not in legal:
-                action = self.rng.choice(list(legal)) if legal else None
+                action = self.rng.choice(legal) if legal else None
             if action is None:
                 continue
             planned.append((agent, action))
@@ -395,53 +469,18 @@ class DiscussionEngine:
         )
 
 
-@dataclass(slots=True)
-class _ForumPhase:
-    kind: str
-    actions: list[ForumAction]
-    thread: Thread | None
-    slots: int
-
-
-def _reply_quota(max_posts: int, total_writes: int, thread_index: int) -> int:
-    reply_budget = max(0, total_writes - max_posts)
-    per_post, extra = divmod(reply_budget, max_posts)
-    return per_post + (1 if thread_index < extra else 0)
-
-
-def _forum_phase(
-    threads: Sequence[Thread],
-    topics: Sequence[DiscussionTopic],
-    max_posts: int,
-    total_writes: int,
-) -> _ForumPhase:
-    """One new post, then k replies on that thread only, then the next post."""
-    if not topics or max_posts < 1:
-        return _ForumPhase("done", [], None, 0)
-    n = len(threads)
-    if n == 0:
-        issue = topics[0].slug
-        return _ForumPhase("post", [ForumAction("post", issue)], None, 1)
-    last = threads[-1]
-    need = _reply_quota(max_posts, total_writes, n - 1)
-    have = len(last.comments)
-    if have < need:
-        actions = [
-            ForumAction("reply", comment.issue, comment.id)
-            for comment in _all_comments([last])
-        ]
-        return _ForumPhase("reply", actions, last, 1)
-    if n >= max_posts:
-        return _ForumPhase("done", [], None, 0)
-    issue = topics[n % len(topics)].slug
-    return _ForumPhase("post", [ForumAction("post", issue)], None, 1)
-
-
 def last_root_author(threads: list[Thread], issue: str) -> str | None:
     for thread in reversed(threads):
         if thread.issue == issue:
             return thread.root.author_id
     return None
+
+
+def _reply_actions(thread: Thread) -> list[ForumAction]:
+    return [
+        ForumAction("reply", comment.issue, comment.id)
+        for comment in _all_comments([thread])
+    ]
 
 
 def _all_comments(threads: Sequence[Thread]) -> list[Comment]:
