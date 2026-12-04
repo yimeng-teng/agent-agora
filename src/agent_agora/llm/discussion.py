@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import random
 import time
 import urllib.error
 import urllib.request
@@ -47,6 +48,10 @@ class CompletionTokenLimitError(RuntimeError):
 
 class TransientCompletionError(RuntimeError):
     """Raised when a completion request fails for a retryable network reason."""
+
+    def __init__(self, message: str, *, retry_after_seconds: float | None = None):
+        super().__init__(message)
+        self.retry_after_seconds = retry_after_seconds
 
 
 class DiscussionCompletion(Protocol):
@@ -195,7 +200,7 @@ class PromptedDiscussionModel:
                     raise
                 if isinstance(error, CompletionTokenLimitError):
                     limits = limits.tighten(request_kind)
-                delay = self.retry_backoff_seconds * (2 ** attempt)
+                delay = _retry_delay(self.retry_backoff_seconds, attempt, error)
                 LOGGER.warning(
                     "completion attempt %d failed (%s); retrying in %.1fs "
                     "(instructed %s_max_tokens=%d, api_max_tokens=%d)",
@@ -345,8 +350,11 @@ class OpenAICompatibleChatCompletion:
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
             message = f"discussion generation request failed ({exc.code}): {detail}"
-            if exc.code in {408, 409, 425, 429} or exc.code >= 500:
-                raise TransientCompletionError(message) from exc
+            if _is_transient_http_error(exc.code, detail):
+                raise TransientCompletionError(
+                    message,
+                    retry_after_seconds=_retry_after_seconds(detail, exc.headers),
+                ) from exc
             raise RuntimeError(message) from exc
         except urllib.error.URLError as exc:
             raise TransientCompletionError(
@@ -672,6 +680,49 @@ def _nonnegative_int(value: Any, *, default: int = 0) -> int:
     return max(0, parsed)
 
 
+def _retry_delay(backoff_seconds: float, attempt: int, error: BaseException) -> float:
+    delay = backoff_seconds * (2 ** attempt)
+    retry_after = getattr(error, "retry_after_seconds", None)
+    if retry_after:
+        delay = max(delay, float(retry_after))
+    return delay + random.uniform(0, min(8.0, delay * 0.05))
+
+
+def _retry_after_seconds(detail: str, headers: Mapping[str, str] | None = None) -> float | None:
+    candidates: list[Any] = []
+    if headers is not None:
+        candidates.append(headers.get("Retry-After") or headers.get("retry-after"))
+    try:
+        payload = json.loads(detail)
+    except json.JSONDecodeError:
+        payload = None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    nested = metadata.get("headers") if isinstance(metadata, dict) else None
+    if isinstance(nested, dict):
+        candidates.append(nested.get("Retry-After") or nested.get("retry-after"))
+    for raw in candidates:
+        parsed = _optional_float(raw)
+        if parsed is not None:
+            return min(parsed, 180.0)
+    return None
+
+
+def _is_transient_http_error(code: int, detail: str) -> bool:
+    if code in {408, 409, 425, 429} or code >= 500:
+        return True
+    if code != 402:
+        return False
+    try:
+        payload = json.loads(detail)
+    except json.JSONDecodeError:
+        return "in_flight_budget_exhausted" in detail
+    error = payload.get("error") if isinstance(payload, dict) else None
+    metadata = error.get("metadata") if isinstance(error, dict) else None
+    reason = metadata.get("reason") if isinstance(metadata, dict) else None
+    return reason == "in_flight_budget_exhausted"
+
+
 def _optional_float(value: Any) -> float | None:
     try:
         parsed = float(value)
@@ -707,7 +758,7 @@ def complete_with_retries(
                 raise
             if isinstance(error, CompletionTokenLimitError):
                 budget = min(max(budget + 256, budget * 3 // 2), max_tokens * 4)
-            delay = backoff_seconds * (2 ** attempt)
+            delay = _retry_delay(backoff_seconds, attempt, error)
             LOGGER.warning(
                 "completion attempt %d failed (%s); retrying in %.1fs (api_max_tokens=%d)",
                 attempt + 1,
