@@ -1,0 +1,53 @@
+{
+  "name": "formal_f3_balanced",
+  "seed": 1002,
+  "population": {
+    "liberal_moderate": 4,
+    "liberal_extreme": 4,
+    "conservative_moderate": 4,
+    "conservative_extreme": 4
+  },
+  "profile_generation": {
+    "backend": "template",
+    "seed": 1002,
+    "cces_path": "data/ces25_complete.csv.gz",
+    "agents_file": "outputs/formal_run_tmp/formal_profiles/f3_balanced_seed1002.json"
+  },
+  "discussion_generation": {
+    "backend": "openrouter",
+    "temperature": 0.2,
+    "seed": 1002,
+    "reasoning_effort": "none",
+    "limits": {
+      "post_target_tokens": 140,
+      "post_max_tokens": 180,
+      "reply_target_tokens": 90,
+      "reply_max_tokens": 120,
+      "reflection_target_tokens": 140,
+      "reflection_max_tokens": 180
+    }
+  },
+  "stance_measurement": {
+    "backend": "mpnet",
+    "model": "sentence-transformers/all-mpnet-base-v2",
+    "anchor_file": "configs/ideological_anchors.json",
+    "anchor_sha256": "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118",
+    "device": "cuda",
+    "cache_dir": "models/sentence-transformers",
+    "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
+    "local_files_only": true,
+    "before_file": "outputs/formal_run_tmp/formal_stances/f3_balanced_seed1002.csv"
+  },
+  "issues": [
+    "government_assistance",
+    "abortion_rights",
+    "immigration"
+  ],
+  "rounds_per_issue": 2,
+  "replies_per_round": 8,
+  "max_posts": 3,
+  "total_writes": 216,
+  "parallelism": 12,
+  "reflection_threshold": 4,
+  "output_root": "outputs/03_formal_run"
+}

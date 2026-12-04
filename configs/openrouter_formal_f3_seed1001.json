@@ -1,17 +1,17 @@
 {
-  "name": "formal_f3_balanced",
+  "name": "formal_f3_conservative",
   "seed": 1001,
   "population": {
-    "liberal_moderate": 4,
-    "liberal_extreme": 4,
-    "conservative_moderate": 4,
-    "conservative_extreme": 4
+    "liberal_moderate": 2,
+    "liberal_extreme": 2,
+    "conservative_moderate": 6,
+    "conservative_extreme": 6
   },
   "profile_generation": {
     "backend": "template",
     "seed": 1001,
     "cces_path": "data/ces25_complete.csv.gz",
-    "agents_file": "outputs/formal_run_tmp/formal_profiles/f3_balanced_seed1001.json"
+    "agents_file": "outputs/formal_run_tmp/formal_profiles/f3_cons_seed1001.json"
   },
   "discussion_generation": {
     "backend": "openrouter",
@@ -36,7 +36,7 @@
     "cache_dir": "models/sentence-transformers",
     "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
     "local_files_only": true,
-    "before_file": "outputs/formal_run_tmp/formal_stances/f3_balanced_seed1001.csv"
+    "before_file": "outputs/formal_run_tmp/formal_stances/f3_cons_seed1001.csv"
   },
   "issues": [
     "government_assistance",

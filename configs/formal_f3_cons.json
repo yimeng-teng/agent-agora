@@ -1,0 +1,18 @@
+{
+  "name": "formal_f3_conservative",
+  "population": {
+    "liberal_moderate": 2,
+    "liberal_extreme": 2,
+    "conservative_moderate": 6,
+    "conservative_extreme": 6
+  },
+  "profile_generation": {
+    "backend": "template",
+    "cces_path": "data/ces25_complete.csv.gz"
+  },
+  "issues": [
+    "government_assistance",
+    "abortion_rights",
+    "immigration"
+  ]
+}
