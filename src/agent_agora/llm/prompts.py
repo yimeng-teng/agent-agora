@@ -250,7 +250,7 @@ def build_choice_prompt(
     visible = "\n".join(_catalog_line(item) for item in catalog) or "None yet."
     return f"""Choose exactly one legal action. Aim for no more than {limits.choice_target_tokens} tokens and never exceed {limits.choice_max_tokens} tokens.
 
-Pick a new post if you want to start a thread on an issue. Pick a reply if a specific comment is more worth answering. You may reply anywhere in the tree, including your own posts. If some issues still have no thread, prefer starting one instead of stacking another reply on the busiest thread. Authors are shown by the names other participants see. Do not invent ids or issues.
+Pick a new post if that is the legal action. Pick a reply if a specific visible comment is more worth answering. You may reply anywhere in the visible tree, including your own posts. Only comments listed below are in view; do not invent ids or issues. Authors are shown by the names other participants see.
 
 Profile:
 {_profile_context(agent)}
