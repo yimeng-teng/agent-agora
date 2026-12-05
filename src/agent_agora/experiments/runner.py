@@ -578,6 +578,7 @@ class ExperimentRunner:
             checkpoint_csv=self._stance_checkpoint_path(phase),
             on_progress=on_item,
             forum_text_for=forum_text_for,
+            parallelism=self.parallelism,
         )
 
     def _stance_checkpoint_path(self, phase: str) -> Path | None:
