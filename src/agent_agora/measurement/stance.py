@@ -14,6 +14,7 @@ from typing import Any, Protocol
 from ..domain import DiscussionTopic, OpinionOutcome
 
 MPNET_SERVER_ENV = "AGENT_AGORA_MPNET_URL"
+GPU_PRIORITY_ENV = "AGENT_AGORA_GPU_PRIORITY"
 
 
 class SentenceEmbedder(Protocol):
@@ -22,15 +23,25 @@ class SentenceEmbedder(Protocol):
     def encode(self, sentences: list[str], **kwargs: Any) -> Any: ...
 
 
+def _gpu_priority(value: Any) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
 class HttpSentenceEmbedder:
     """Encode via a process that already holds MPNet on GPU."""
 
-    def __init__(self, url: str, timeout: float = 300.0):
+    def __init__(self, url: str, timeout: float = 300.0, priority: int = 0):
         self.url = url.rstrip("/")
         self.timeout = timeout
+        self.priority = _gpu_priority(priority)
 
     def encode(self, sentences: list[str], **kwargs: Any) -> list[list[float]]:
-        payload = json.dumps({"texts": list(sentences)}).encode("utf-8")
+        payload = json.dumps(
+            {"texts": list(sentences), "priority": self.priority}
+        ).encode("utf-8")
         request = urllib.request.Request(
             f"{self.url}/encode",
             data=payload,
@@ -453,7 +464,12 @@ def make_stance_scorer(
         local_files_only=bool(settings.get("local_files_only", False)),
     )
     if server:
-        scorer_kwargs["embedder"] = HttpSentenceEmbedder(server)
+        scorer_kwargs["embedder"] = HttpSentenceEmbedder(
+            server,
+            priority=_gpu_priority(
+                settings.get("gpu_priority", os.environ.get(GPU_PRIORITY_ENV, 0))
+            ),
+        )
     anchor_file = settings.get("anchor_file")
     if anchor_file:
         expected_sha256 = settings.get("anchor_sha256")

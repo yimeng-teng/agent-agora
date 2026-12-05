@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
 import sys
 import threading
@@ -11,6 +12,48 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 from .stance import MpnetStanceScorer
+
+
+class GpuGate:
+    """One encode at a time; waiting callers run highest priority first."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._busy = False
+        self._holder: int | None = None
+        self._seq = 0
+        self._waiters: list[tuple[int, int, threading.Event]] = []
+
+    def snapshot(self) -> dict[str, Any]:
+        with self._lock:
+            return {
+                "busy": self._busy,
+                "waiting": len(self._waiters),
+                "holder_priority": self._holder,
+            }
+
+    def acquire(self, priority: int) -> None:
+        event: threading.Event | None = None
+        with self._lock:
+            if not self._busy:
+                self._busy = True
+                self._holder = priority
+                return
+            event = threading.Event()
+            self._seq += 1
+            heapq.heappush(self._waiters, (-priority, self._seq, event))
+        event.wait()
+        with self._lock:
+            self._holder = priority
+
+    def release(self) -> None:
+        with self._lock:
+            if self._waiters:
+                _, _, event = heapq.heappop(self._waiters)
+                event.set()
+                return
+            self._busy = False
+            self._holder = None
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8766
@@ -56,14 +99,14 @@ def load_embedder(args: argparse.Namespace) -> Any:
 
 
 def make_handler(embedder: Any, meta: dict[str, Any]) -> type[BaseHTTPRequestHandler]:
-    lock = threading.Lock()
+    gate = GpuGate()
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
             if self.path != "/health":
                 self.send_error(404)
                 return
-            self._json(200, {"ok": True, **meta})
+            self._json(200, {"ok": True, **meta, **gate.snapshot()})
 
         def do_POST(self) -> None:
             if self.path != "/encode":
@@ -73,6 +116,7 @@ def make_handler(embedder: Any, meta: dict[str, Any]) -> type[BaseHTTPRequestHan
             try:
                 payload = json.loads(self.rfile.read(length) or b"{}")
                 texts = list(payload.get("texts") or [])
+                priority = int(payload.get("priority") or 0)
                 if any(not str(text).strip() for text in texts):
                     raise ValueError("cannot embed an empty statement")
             except (json.JSONDecodeError, TypeError, ValueError) as error:
@@ -81,13 +125,16 @@ def make_handler(embedder: Any, meta: dict[str, Any]) -> type[BaseHTTPRequestHan
             if not texts:
                 self._json(200, {"vectors": []})
                 return
-            with lock:
+            gate.acquire(priority)
+            try:
                 encoded = embedder.encode(
                     texts,
                     convert_to_numpy=False,
                     normalize_embeddings=False,
                     show_progress_bar=False,
                 )
+            finally:
+                gate.release()
             if hasattr(encoded, "tolist"):
                 encoded = encoded.tolist()
             vectors = [

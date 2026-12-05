@@ -10,6 +10,8 @@
 # serial, discussion (OpenRouter) stays serial, and the next seed's stance
 # can run while the previous seed is still in discussion.
 # One MPNet process stays on GPU; both workers encode through AGENT_AGORA_MPNET_URL.
+# GPU is exclusive. If both wait: discussion after-score (priority 1) before
+# pretest stance (priority 0). A running batch is never preempted.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -403,7 +405,8 @@ enqueue_job() {
 
 prepare_worker() {
   local row lm le cm ce seed
-  echo "prepare worker pid=$$" >&2
+  export AGENT_AGORA_GPU_PRIORITY=0
+  echo "prepare worker pid=$$ gpu_priority=0" >&2
   for row in "${COMPOSITIONS[@]}"; do
     read -r lm le cm ce <<<"$row"
     for seed in "${SEEDS[@]}"; do
@@ -426,7 +429,8 @@ run_queued_job() {
 
 run_worker() {
   local lm le cm ce seed resume_from
-  echo "discussion worker pid=$$" >&2
+  export AGENT_AGORA_GPU_PRIORITY=1
+  echo "discussion worker pid=$$ gpu_priority=1" >&2
   while IFS='|' read -r lm le cm ce seed resume_from; do
     run_queued_job "$lm" "$le" "$cm" "$ce" "$seed" "$resume_from"
   done
