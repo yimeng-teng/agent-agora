@@ -10,11 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable
 
-from ..discussion import (
-    DeterministicOpinionUpdater,
-    DiscussionEngine,
-    format_participation_view,
-)
+from ..discussion import DiscussionEngine, format_participation_view
 from ..domain import Agent, Comment, DiscussionTopic, PoliticalGroup, Thread, get_topics
 from ..llm import DeterministicLanguageModel, make_discussion_model
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
@@ -207,6 +203,7 @@ class ExperimentRunner:
                     ),
                 ),
             )
+            _apply_pretest_stances(agents, before)
             emit(
                 "before",
                 f"{sum(len(issues) for issues in before.values())} pretest stances",
@@ -291,7 +288,7 @@ class ExperimentRunner:
             )
 
         engine = DiscussionEngine(
-            model, memory, DeterministicOpinionUpdater(), rng, on_event=on_discussion_event
+            model, memory, rng, on_event=on_discussion_event
         )
         _, paused = engine.run_forum(
             agents,
@@ -629,6 +626,15 @@ def _load_agents_from_file(path: Path, population: dict[str, int]) -> list[Agent
             f"agents_file population {actual} does not match config {expected}"
         )
     return agents
+
+
+def _apply_pretest_stances(
+    agents: list[Agent],
+    before: dict[str, dict[str, dict[str, Any]]],
+) -> None:
+    for agent in agents:
+        for issue, row in before.get(agent.id, {}).items():
+            agent.stances[issue] = float(row["score"])
 
 
 def _load_before_measurements(

@@ -6,6 +6,33 @@ from collections.abc import Mapping, Sequence
 from ..domain import Comment, Thread
 
 
+def format_comment_path(
+    thread: Thread,
+    comment: Comment,
+    names: Mapping[str, str] | None = None,
+) -> str:
+    """Render the path from the thread root down to ``comment``."""
+    names = names or {}
+    by_id = {thread.root.id: thread.root}
+    for item in thread.comments:
+        by_id[item.id] = item
+    chain: list[Comment] = []
+    current: Comment | None = comment
+    seen: set[str] = set()
+    while current is not None and current.id not in seen:
+        chain.append(current)
+        seen.add(current.id)
+        parent_id = current.parent_id
+        current = by_id.get(parent_id) if parent_id else None
+    chain.reverse()
+    lines = [f"Issue: {thread.issue}  thread={thread.id}"]
+    for depth, item in enumerate(chain):
+        author = names.get(item.author_id, item.author_id)
+        indent = "  " * depth
+        lines.append(f"{indent}[{_clock(item.forum_minute)}] {author}: {item.text}")
+    return "\n".join(lines)
+
+
 def format_participation_view(
     threads: Sequence[Thread],
     agent_id: str,

@@ -4,36 +4,25 @@ from concurrent.futures import ThreadPoolExecutor
 import random
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
 
 from ..domain import Agent, Comment, DiscussionTopic, ForumAction, MemoryRecord, Thread
 from ..llm import LanguageModel, parse_stance_tag
 from ..memory import MemoryService
+from .view import format_comment_path
 
 
-class OpinionUpdater(Protocol):
-    def update(self, agent: Agent, issue: str, encountered_stance: float) -> float: ...
-
-
-class DeterministicOpinionUpdater:
-    """Pilot rule standing in for memory-conditioned LLM opinion revision."""
-
-    def update(self, agent: Agent, issue: str, encountered_stance: float) -> float:
-        current = agent.stance_for(issue)
-        distance = abs(encountered_stance - current)
-        susceptibility = 0.05 if agent.group.is_extreme else 0.12
-        direction = encountered_stance - current
-        delta = (-0.035 * direction) if distance > 1.35 else (susceptibility * direction)
-        updated = max(-1.0, min(1.0, current + delta))
-        agent.stances[issue] = updated
-        return updated
+@dataclass(slots=True)
+class GeneratedWrite:
+    text: str
+    pre_update_text: str | None = None
+    pre_update_prior: float | None = None
 
 
 @dataclass(slots=True)
 class DiscussionEngine:
     model: LanguageModel
     memory: MemoryService
-    updater: OpinionUpdater
     rng: random.Random
     on_event: Callable[[str, dict[str, Any]], None] | None = None
 
@@ -91,10 +80,16 @@ class DiscussionEngine:
             planned = self._resolve_jobs(choices, jobs, remaining)
             if not planned:
                 break
-            texts = self._generate_parallel(planned, topic_by_slug, threads, names)
-            for (agent, action), text in zip(planned, texts, strict=True):
+            generated = self._generate_parallel(planned, topic_by_slug, threads, names)
+            for (agent, action), write in zip(planned, generated, strict=True):
                 self._commit(
-                    threads, agent, action, text, next_minute, topic_by_slug, names
+                    threads,
+                    agent,
+                    action,
+                    write,
+                    next_minute,
+                    topic_by_slug,
+                    names,
                 )
                 next_minute += 1
                 writes += 1
@@ -160,9 +155,9 @@ class DiscussionEngine:
         respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
         parent = root
         for agent in respondents:
-            encountered_stance = parent.stance
             self._remember(agent, parent, "observed_comment", names)
-            self.updater.update(agent, issue, encountered_stance)
+            post_so_far = format_comment_path(thread, parent, names)
+            self._revise_stance(agent, topic, post_so_far)
             memories = self.memory.retrieve(agent, issue, parent.text)
             parent_author = names.get(parent.author_id, parent.author_id)
             reply = Comment(
@@ -171,7 +166,7 @@ class DiscussionEngine:
                 author_id=agent.id,
                 issue=issue,
                 text=self.model.write_reply(
-                    agent, topic, parent.text, memories, parent_author=parent_author
+                    agent, topic, post_so_far, memories, parent_author=parent_author
                 ),
                 stance=agent.stance_for(issue),
                 parent_id=parent.id,
@@ -188,7 +183,7 @@ class DiscussionEngine:
                     "thread": thread,
                 },
             )
-            self._reflect(agent, topic)
+            self._revise_stance(agent, topic, format_comment_path(thread, reply, names))
             parent = reply
         return thread
 
@@ -287,18 +282,27 @@ class DiscussionEngine:
         topic_by_slug: dict[str, DiscussionTopic],
         threads: list[Thread],
         names: dict[str, str],
-    ) -> list[str]:
-        def generate(item: tuple[Agent, ForumAction]) -> str:
+    ) -> list[GeneratedWrite]:
+        def generate(item: tuple[Agent, ForumAction]) -> GeneratedWrite:
             agent, action = item
             topic = topic_by_slug[action.issue]
             if action.kind == "post":
                 memories = self.memory.retrieve(agent, action.issue, topic.label)
-                return self.model.write_post(agent, topic, memories)
-            parent = self._locate(threads, action.comment_id)[1]
+                return GeneratedWrite(self.model.write_post(agent, topic, memories))
+            thread, parent = self._locate(threads, action.comment_id)
+            post_so_far = format_comment_path(thread, parent, names)
+            prior = agent.stance_for(topic.slug)
+            pre_text = self.model.update_stance(agent, topic, prior, post_so_far)
+            parsed = parse_stance_tag(pre_text)
+            agent.stances[topic.slug] = prior if parsed is None else parsed
             memories = self.memory.retrieve(agent, action.issue, parent.text)
             parent_author = names.get(parent.author_id, parent.author_id)
-            return self.model.write_reply(
-                agent, topic, parent.text, memories, parent_author=parent_author
+            return GeneratedWrite(
+                self.model.write_reply(
+                    agent, topic, post_so_far, memories, parent_author=parent_author
+                ),
+                pre_update_text=pre_text,
+                pre_update_prior=prior,
             )
 
         if len(planned) == 1:
@@ -328,11 +332,12 @@ class DiscussionEngine:
         threads: list[Thread],
         agent: Agent,
         action: ForumAction,
-        text: str,
+        write: GeneratedWrite,
         forum_minute: int,
         topic_by_slug: dict[str, DiscussionTopic],
         names: dict[str, str],
     ) -> None:
+        text = write.text
         if action.kind == "post":
             topic = topic_by_slug[action.issue]
             index = 1 + sum(1 for thread in threads if thread.issue == action.issue)
@@ -361,8 +366,12 @@ class DiscussionEngine:
             return
 
         thread, parent = self._locate(threads, action.comment_id)
+        topic = topic_by_slug[parent.issue]
         self._remember(agent, parent, "observed_comment", names)
-        self.updater.update(agent, parent.issue, parent.stance)
+        if write.pre_update_text is not None and write.pre_update_prior is not None:
+            self._store_stance_update(
+                agent, topic, write.pre_update_text, write.pre_update_prior
+            )
         reply = Comment(
             id=f"{thread.id}_c{forum_minute:04d}",
             thread_id=thread.id,
@@ -385,7 +394,7 @@ class DiscussionEngine:
                 "thread": thread,
             },
         )
-        self._reflect(agent, topic_by_slug[parent.issue])
+        self._revise_stance(agent, topic, format_comment_path(thread, reply, names))
 
     def _locate(self, threads: list[Thread], comment_id: str | None) -> tuple[Thread, Comment]:
         if not comment_id:
@@ -408,15 +417,23 @@ class DiscussionEngine:
             candidates = agents
         return self.rng.choice(candidates)
 
-    def _reflect(self, agent: Agent, topic: DiscussionTopic) -> None:
-        recent = self.memory.reflection_batch(agent, topic.slug)
-        if recent is None:
-            return
+    def _revise_stance(
+        self, agent: Agent, topic: DiscussionTopic, post_text: str
+    ) -> None:
         prior = agent.stance_for(topic.slug)
-        text = self.model.write_reflection(agent, topic, recent)
+        text = self.model.update_stance(agent, topic, prior, post_text)
         parsed = parse_stance_tag(text)
-        updated = prior if parsed is None else parsed
-        agent.stances[topic.slug] = updated
+        agent.stances[topic.slug] = prior if parsed is None else parsed
+        self._store_stance_update(agent, topic, text, prior)
+
+    def _store_stance_update(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        text: str,
+        prior: float,
+    ) -> None:
+        updated = agent.stance_for(topic.slug)
         self.memory.add(
             MemoryRecord(
                 id=f"{agent.id}_{topic.slug}_reflection_{len(self.memory.records_for(agent.id)) + 1}",
@@ -426,13 +443,9 @@ class DiscussionEngine:
                 text=text,
                 stance=updated,
                 importance=1.0,
-                metadata={
-                    "prior": prior,
-                    "evidence_ids": [record.id for record in recent],
-                },
+                metadata={"prior": prior},
             )
         )
-        self.memory.mark_reflected(agent, topic.slug)
         self._notify("reflection", {"agent_id": agent.id, "issue": topic.slug})
 
     def _notify(self, kind: str, payload: dict[str, Any]) -> None:

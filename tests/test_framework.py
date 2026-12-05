@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from agent_agora.discussion import (
     DiscussionEngine,
-    DeterministicOpinionUpdater,
+    format_comment_path,
     format_participation_view,
     participation_foci,
     visible_comment_ids,
@@ -40,7 +40,7 @@ from agent_agora.llm import (
     TransientCompletionError,
     build_discussion_system_prompt,
     build_post_prompt,
-    build_reflection_prompt,
+    build_stance_update_prompt,
     build_reply_prompt,
     build_stance_prompt,
     parse_stance_tag,
@@ -281,7 +281,6 @@ class DiscussionEngineTests(unittest.TestCase):
         engine = DiscussionEngine(
             DeterministicLanguageModel(),
             InMemoryMemoryService(),
-            DeterministicOpinionUpdater(),
             _AlwaysFirstRng(),
         )
         threads = engine.run_issue(
@@ -292,33 +291,46 @@ class DiscussionEngineTests(unittest.TestCase):
         for previous, current in zip(authors, authors[1:]):
             self.assertNotEqual(previous, current)
 
-    def test_reflection_updates_current_political_stance(self):
-        class ShiftingModel(DeterministicLanguageModel):
-            def write_reflection(self, agent, topic, memories):
-                prior = agent.stance_for(topic.slug)
+    def test_reply_updates_stance_before_and_after_the_write(self):
+        class OrderModel(DeterministicLanguageModel):
+            def __init__(self):
+                self.calls = []
+
+            def update_stance(self, agent, topic, prior, post_text):
+                self.calls.append(("update", agent.id, round(prior, 6), post_text))
                 updated = max(-1.0, min(1.0, prior + 0.1))
                 return f"I shifted. [stance={updated:.6f}]"
+
+            def write_reply(self, agent, topic, parent_text, memories, parent_author=""):
+                self.calls.append(("reply", agent.id, round(agent.stance_for(topic.slug), 6)))
+                return super().write_reply(
+                    agent, topic, parent_text, memories, parent_author=parent_author
+                )
 
         agents = _population_factory(rng=random.Random(1)).create(
             {"liberal_moderate": 2, "conservative_moderate": 2}, ["immigration"]
         )
+        model = OrderModel()
         engine = DiscussionEngine(
-            ShiftingModel(),
-            InMemoryMemoryService(reflection_threshold=2),
-            DeterministicOpinionUpdater(),
+            model,
+            InMemoryMemoryService(),
             _AlwaysFirstRng(),
         )
         engine.run_issue(
-            agents, get_topic("immigration"), rounds=1, replies_per_round=2
+            agents, get_topic("immigration"), rounds=1, replies_per_round=1
         )
+        kinds = [item[0] for item in model.calls]
+        self.assertEqual(kinds, ["update", "reply", "update"])
+        self.assertGreater(model.calls[1][2], model.calls[0][2])
+        self.assertIn("Issue: immigration", model.calls[0][3])
+        self.assertGreater(len(model.calls[2][3]), len(model.calls[0][3]))
         reflections = [
             record
             for agent in agents
             for record in engine.memory.records_for(agent.id)
             if record.kind == "reflection"
         ]
-        self.assertTrue(reflections)
-        self.assertTrue(all("[stance=" in record.text for record in reflections))
+        self.assertEqual(len(reflections), 2)
         self.assertTrue(
             any(
                 "prior" in record.metadata
@@ -662,7 +674,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("never exceed 180 tokens", prompt)
         self.assertIn("at most 90 tokens for a reply", prompt)
         self.assertIn("never exceed 120 tokens", prompt)
-        self.assertIn("at most 140 tokens for a private reflection", prompt)
+        self.assertIn("at most 140 tokens for a stance update", prompt)
         self.assertIn("at most 100 tokens for a stance answer", prompt)
         self.assertIn("do not trail off", prompt.lower())
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
@@ -738,14 +750,17 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
 
-    def test_reflection_prompt_uses_profile_and_memories_without_stance_anchor(self):
-        self.agent.stances[self.topic.slug] = -0.35
-        prompt = build_reflection_prompt(self.agent, self.topic, [])
+    def test_stance_update_prompt_takes_prior_score_and_post(self):
+        prompt = build_stance_update_prompt(
+            self.agent,
+            self.topic,
+            -0.42,
+            "Issue: immigration  thread=t1\n[09:00] Dana: admit fewer immigrants.",
+        )
+        self.assertIn("Current stance score: -0.420", prompt)
         self.assertIn("[stance=X]", prompt)
-        self.assertIn("private first-person reflection", prompt)
-        self.assertIn("Recent memories:", prompt)
+        self.assertIn("Dana: admit fewer immigrants.", prompt)
         self.assertNotIn("Assigned stance calibration:", prompt)
-        self.assertNotIn("Current prior stance:", prompt)
 
     def test_parse_stance_tag(self):
         self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)

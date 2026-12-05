@@ -90,7 +90,7 @@ Style:
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
 - Aim for at most {limits.reply_target_tokens} tokens for a reply; never exceed {limits.reply_max_tokens} tokens.
-- Aim for at most {limits.reflection_target_tokens} tokens for a private reflection; never exceed {limits.reflection_max_tokens} tokens.
+- Aim for at most {limits.reflection_target_tokens} tokens for a stance update; never exceed {limits.reflection_max_tokens} tokens.
 - Aim for at most {limits.stance_target_tokens} tokens for a stance answer; never exceed {limits.stance_max_tokens} tokens.
 
 Treat these as strict generation budgets. Prioritize one clear claim and only the most relevant reason. Finish the thought within the applicable limit. Do not trail off or announce the limit, and do not rely on the forum to truncate your text."""
@@ -274,25 +274,29 @@ def parse_stance_tag(text: str) -> float | None:
     return max(-1.0, min(1.0, float(match.group(1))))
 
 
-def build_reflection_prompt(
+def build_stance_update_prompt(
     agent: Agent,
     topic: DiscussionTopic,
-    memories: list[MemoryRecord],
+    prior: float,
+    post_text: str,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write a private first-person reflection on whether this person's political stance on the issue should change. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
+    return f"""Privately update this person's numeric political stance after reading the post below. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
 
-Use only the Profile and the forum memories below. Do not invent posts or arguments that are not in those memories. Do not move merely to sound open-minded. If nothing warrants a change, the closing score should still match how this person would feel after what they actually read and wrote.
+Current stance score: {prior:.3f} on a scale from -1 (liberal) to +1 (conservative).
+Do not treat that number as a political label to announce. Use it only as the score from before this post.
 
-End with exactly one tag [stance=X] where X is an updated stance score in [-1, 1] (-1 liberal, +1 conservative). Return only the reflection and the tag.
+Use only the Profile and the post. Do not invent comments that are not printed. You may keep the score, shift it, or polarize if the post warrants it. Do not move merely to sound open-minded. If nothing warrants a change, keep the current score.
+
+End with exactly one tag [stance=X] where X is the updated score in [-1, 1]. Return only a brief private note and the tag.
 
 Profile:
 {_profile_context(agent)}
 
 Issue: {topic.label}
 
-Recent memories:
-{_memory_context(memories)}"""
+Post:
+{post_text.strip() or "None."}"""
 
 
 def parse_forum_action(
