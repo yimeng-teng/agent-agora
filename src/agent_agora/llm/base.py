@@ -36,6 +36,5 @@ class LanguageModel(Protocol):
         agent: Agent,
         topic: DiscussionTopic,
         memories: list[MemoryRecord],
-        prior: float,
     ) -> str: ...
 

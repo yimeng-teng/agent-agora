@@ -413,7 +413,7 @@ class DiscussionEngine:
         if recent is None:
             return
         prior = agent.stance_for(topic.slug)
-        text = self.model.write_reflection(agent, topic, recent, prior)
+        text = self.model.write_reflection(agent, topic, recent)
         parsed = parse_stance_tag(text)
         updated = prior if parsed is None else parsed
         agent.stances[topic.slug] = updated

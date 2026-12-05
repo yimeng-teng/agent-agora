@@ -278,18 +278,13 @@ def build_reflection_prompt(
     agent: Agent,
     topic: DiscussionTopic,
     memories: list[MemoryRecord],
-    prior: float,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
     return f"""Write a private first-person reflection on whether this person's political stance on the issue should change. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
 
-Current prior stance: {prior:.3f} on a scale from -1 (liberal) to +1 (conservative).
-Assigned stance calibration (from that prior):
-{_position_calibration(agent, topic)}
+Use only the Profile and the forum memories below. Do not invent posts or arguments that are not in those memories. Do not move merely to sound open-minded. If nothing warrants a change, the closing score should still match how this person would feel after what they actually read and wrote.
 
-Treat that number as the person's current political stance. You may keep it, shift it, or polarize if the memories below actually warrant it. Do not move merely to sound open-minded. If nothing warrants a change, keep the prior.
-
-End with exactly one tag [stance=X] where X is the updated stance in [-1, 1]. Return only the reflection and the tag.
+End with exactly one tag [stance=X] where X is an updated stance score in [-1, 1] (-1 liberal, +1 conservative). Return only the reflection and the tag.
 
 Profile:
 {_profile_context(agent)}

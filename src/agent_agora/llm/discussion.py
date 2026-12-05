@@ -141,13 +141,10 @@ class PromptedDiscussionModel:
         agent: Agent,
         topic: DiscussionTopic,
         memories: list[MemoryRecord],
-        prior: float,
     ) -> str:
         return self._complete(
             "reflection",
-            lambda limits: build_reflection_prompt(
-                agent, topic, memories, prior, limits
-            ),
+            lambda limits: build_reflection_prompt(agent, topic, memories, limits),
             agent=agent,
         )
 

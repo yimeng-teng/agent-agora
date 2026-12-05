@@ -294,7 +294,8 @@ class DiscussionEngineTests(unittest.TestCase):
 
     def test_reflection_updates_current_political_stance(self):
         class ShiftingModel(DeterministicLanguageModel):
-            def write_reflection(self, agent, topic, memories, prior):
+            def write_reflection(self, agent, topic, memories):
+                prior = agent.stance_for(topic.slug)
                 updated = max(-1.0, min(1.0, prior + 0.1))
                 return f"I shifted. [stance={updated:.6f}]"
 
@@ -737,12 +738,14 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
 
-    def test_reflection_prompt_asks_to_update_current_stance(self):
+    def test_reflection_prompt_uses_profile_and_memories_without_stance_anchor(self):
         self.agent.stances[self.topic.slug] = -0.35
-        prompt = build_reflection_prompt(self.agent, self.topic, [], -0.35)
-        self.assertIn("Current prior stance: -0.350", prompt)
+        prompt = build_reflection_prompt(self.agent, self.topic, [])
         self.assertIn("[stance=X]", prompt)
         self.assertIn("private first-person reflection", prompt)
+        self.assertIn("Recent memories:", prompt)
+        self.assertNotIn("Assigned stance calibration:", prompt)
+        self.assertNotIn("Current prior stance:", prompt)
 
     def test_parse_stance_tag(self):
         self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)

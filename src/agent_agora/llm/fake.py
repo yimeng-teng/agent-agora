@@ -49,11 +49,11 @@ class DeterministicLanguageModel:
         agent: Agent,
         topic: DiscussionTopic,
         memories: list[MemoryRecord],
-        prior: float,
     ) -> str:
+        score = agent.stance_for(topic.slug)
         return (
             f"I weighed what I just saw on {topic.label.lower()}. "
-            f"[stance={prior:.6f}]"
+            f"[stance={score:.6f}]"
         )
 
     def answer_stance_question(
