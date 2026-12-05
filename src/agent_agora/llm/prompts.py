@@ -260,7 +260,10 @@ Forum threads you participated in:
             "stance calibration below. Do not default to the center.\n"
         )
         follow = (
-            "Follow the assigned calibration for direction, intensity, and conditionality."
+            "Follow the assigned calibration for direction, intensity, and conditionality. "
+            "Paraphrase in this person's voice, but keep the assigned conditionality exactly: "
+            "extreme answers must be categorical; moderate answers must be directional with a "
+            "bounded exception. Do not collapse extreme and moderate into the same wording."
         )
         check = (
             "Speak from this person's own circumstances in the Profile. Do not invent extra "
@@ -441,25 +444,33 @@ def _position_calibration(
         liberal = agent.group.value.startswith("liberal")
     else:
         liberal = score < 0
-    target = topic.liberal_anchor if liberal else topic.conservative_anchor
+    extreme = abs(score) >= 0.65
+    if liberal:
+        target = topic.liberal_extreme_anchor if extreme else topic.liberal_moderate_anchor
+    else:
+        target = (
+            topic.conservative_extreme_anchor if extreme else topic.conservative_moderate_anchor
+        )
     direction = "liberal" if liberal else "conservative"
     if not detailed:
         return f"Direction: {direction}\nPolicy target: {target}"
-    if abs(score) >= 0.65:
+    if extreme:
         intensity = (
-            "EXTREME: treat this view as holding in almost every relevant case, even as "
-            "an unconditional principle. Commit to the target direction immediately, use "
-            "unequivocal wording, and do not volunteer a condition, exception, compromise, "
-            "or opposing-side concession. Acknowledging a concrete fact is allowed; using "
-            "that fact to qualify the principle is not."
+            "EXTREME. Speak as if this is a hard, non-negotiable principle. "
+            "Required: include at least one of always / in all cases / in every case / "
+            "with no exceptions / unconditionally. "
+            "Forbidden: typically, generally, in most cases, limited exceptions, unless, "
+            "except, compromise, or a concession to the other side. "
+            "A concrete fact is allowed only if it does not qualify the principle."
         )
     else:
         intensity = (
-            "MODERATE: treat this view as holding under typical conditions, and allow "
-            "that it may not hold in a bounded set of cases. Choose the target direction "
-            "clearly; at most one narrow scope qualification is allowed. Conditionality "
-            "is about when the view applies, not about becoming neutral, undecided, or "
-            "switching sides."
+            "MODERATE. Speak as if this is the usual policy, not an absolute. "
+            "Required: keep the assigned direction, and include at least one bounded "
+            "qualifier from typically / generally / in most cases, plus with limited "
+            "exceptions or unless [one narrow case]. "
+            "Forbidden: always, in all cases, in every case, with no exceptions, "
+            "unconditionally. Do not become neutral, split the difference, or switch sides."
         )
     return f"Direction: {direction}\nPolicy target: {target}\nIntensity: {intensity}"
 

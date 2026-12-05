@@ -788,9 +788,10 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Political outlook: very liberal", prompt)
         self.assertIn("Assigned stance calibration:", prompt)
         self.assertIn("Direction: liberal", prompt)
-        self.assertIn(f"Policy target: {self.topic.liberal_anchor}", prompt)
+        self.assertIn(f"Policy target: {self.topic.liberal_moderate_anchor}", prompt)
         self.assertIn("Intensity: MODERATE", prompt)
-        self.assertIn("holding under typical conditions", prompt)
+        self.assertIn("typically / generally / in most cases", prompt)
+        self.assertIn("Forbidden: always, in all cases, in every case, with no exceptions", prompt)
         self.assertIn("Do not default to the center", prompt)
         self.assertIn("Speak from this person's own circumstances in the Profile", prompt)
         self.assertNotIn("maybe I'm wrong", prompt)
@@ -840,11 +841,13 @@ class DiscussionPromptTests(unittest.TestCase):
 
         self.assertIn("Direction: conservative", prompt)
         self.assertIn(
-            "Policy target: The United States should admit fewer legal immigrants.",
+            "Policy target: The United States should always admit fewer legal immigrants, "
+            "with no exceptions.",
             prompt,
         )
         self.assertIn("Intensity: EXTREME", prompt)
-        self.assertIn("unconditional principle", prompt)
+        self.assertIn("with no exceptions", prompt)
+        self.assertIn("Forbidden: typically, generally, in most cases", prompt)
         self.assertNotIn("commit to the target policy direction in the first sentence", prompt)
 
     def test_generation_limits_must_be_positive(self):
