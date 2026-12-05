@@ -23,6 +23,7 @@ from agent_agora.measurement import MpnetStanceScorer, classify_outcome
 from agent_agora.domain import (
     EXPERIMENT_ISSUES,
     Comment,
+    ForumAction,
     OpinionOutcome,
     PoliticalGroup,
     Thread,
@@ -38,11 +39,14 @@ from agent_agora.llm import (
     OpenAICompatibleChatCompletion,
     PromptedDiscussionModel,
     TransientCompletionError,
+    build_choice_prompt,
     build_discussion_system_prompt,
     build_post_prompt,
+    build_reply_and_update_prompt,
     build_stance_update_prompt,
     build_reply_prompt,
     build_stance_prompt,
+    parse_reply_and_note,
     parse_stance_tag,
     complete_with_retries,
     make_discussion_model,
@@ -291,21 +295,21 @@ class DiscussionEngineTests(unittest.TestCase):
         for previous, current in zip(authors, authors[1:]):
             self.assertNotEqual(previous, current)
 
-    def test_reply_updates_stance_before_and_after_the_write(self):
+    def test_reply_updates_stance_in_the_same_write(self):
         class OrderModel(DeterministicLanguageModel):
             def __init__(self):
                 self.calls = []
 
-            def update_stance(self, agent, topic, prior, post_text):
-                self.calls.append(("update", agent.id, round(prior, 6), post_text))
+            def write_reply_and_update(
+                self, agent, topic, prior, post_text, memories, parent_author=""
+            ):
                 updated = max(-1.0, min(1.0, prior + 0.1))
-                return f"I shifted. [stance={updated:.6f}]"
-
-            def write_reply(self, agent, topic, parent_text, memories, parent_author=""):
-                self.calls.append(("reply", agent.id, round(agent.stance_for(topic.slug), 6)))
-                return super().write_reply(
-                    agent, topic, parent_text, memories, parent_author=parent_author
+                self.calls.append((agent.id, round(prior, 6), post_text))
+                note = f"I shifted. [stance={updated:.6f}]"
+                reply = super().write_reply(
+                    agent, topic, post_text, memories, parent_author=parent_author
                 )
+                return reply, note
 
         agents = _population_factory(rng=random.Random(1)).create(
             {"liberal_moderate": 2, "conservative_moderate": 2}, ["immigration"]
@@ -319,25 +323,16 @@ class DiscussionEngineTests(unittest.TestCase):
         engine.run_issue(
             agents, get_topic("immigration"), rounds=1, replies_per_round=1
         )
-        kinds = [item[0] for item in model.calls]
-        self.assertEqual(kinds, ["update", "reply", "update"])
-        self.assertGreater(model.calls[1][2], model.calls[0][2])
-        self.assertIn("Issue: immigration", model.calls[0][3])
-        self.assertGreater(len(model.calls[2][3]), len(model.calls[0][3]))
+        self.assertEqual(len(model.calls), 1)
+        self.assertIn("Issue: immigration", model.calls[0][2])
         reflections = [
             record
             for agent in agents
             for record in engine.memory.records_for(agent.id)
             if record.kind == "reflection"
         ]
-        self.assertEqual(len(reflections), 2)
-        self.assertTrue(
-            any(
-                "prior" in record.metadata
-                and record.stance != record.metadata["prior"]
-                for record in reflections
-            )
-        )
+        self.assertEqual(len(reflections), 1)
+        self.assertNotEqual(reflections[0].stance, reflections[0].metadata["prior"])
 
 
 def _comment(
@@ -712,6 +707,66 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("Current stance", post_prompt)
         self.assertNotIn("Current stance", reply_prompt)
 
+    def test_choice_prompt_does_not_repeat_catalog_ids_as_json_actions(self):
+        catalog = [
+            {
+                "id": "immigration_thread_01_root",
+                "issue": "immigration",
+                "author": "Dana",
+                "parent_id": None,
+                "forum_minute": 0,
+                "text": "Admit fewer immigrants.",
+            },
+            {
+                "id": "immigration_thread_01_c0001",
+                "issue": "immigration",
+                "author": "Lee",
+                "parent_id": "immigration_thread_01_root",
+                "forum_minute": 1,
+                "text": "Capacity is the constraint.",
+            },
+        ]
+        legal = [
+            ForumAction("reply", "immigration", item["id"]) for item in catalog
+        ]
+        prompt = build_choice_prompt(self.agent, legal, catalog)
+        self.assertIn("immigration_thread_01_root", prompt)
+        self.assertIn("Visible comments:", prompt)
+        self.assertIn(self.agent.display_name, prompt)
+        self.assertNotIn("Legal actions:", prompt)
+        self.assertNotIn("Profile:", prompt)
+        self.assertNotIn("Voice:", prompt)
+        self.assertNotIn(self.agent.id, prompt)
+        self.assertNotIn(self.agent.group.value, prompt)
+        self.assertNotIn("liberal_moderate", prompt)
+        self.assertNotIn("conservative_extreme", prompt)
+        self.assertNotIn('"type": "reply"', prompt)
+        self.assertIn('"type":"reply"', prompt)
+
+    def test_combined_reply_prompt_asks_for_reply_and_note(self):
+        prompt = build_reply_and_update_prompt(
+            self.agent,
+            self.topic,
+            "Issue: immigration  thread=t1\n[09:00] Dana: admit fewer immigrants.",
+            [],
+            parent_author="Dana",
+        )
+        self.assertIn("<<<REPLY>>>", prompt)
+        self.assertIn("<<<NOTE>>>", prompt)
+        self.assertIn("Dana: admit fewer immigrants.", prompt)
+        self.assertIn("Assigned stance:", prompt)
+        self.assertNotIn("Legal actions:", prompt)
+
+    def test_parse_reply_and_note_reads_markers_and_partial_truncation(self):
+        reply, note = parse_reply_and_note(
+            "<<<REPLY>>>\nPublic text.\n<<<NOTE>>>\nPrivate note.\n[stance=-0.2]"
+        )
+        self.assertEqual(reply, "Public text.")
+        self.assertEqual(note, "Private note.\n[stance=-0.2]")
+        reply, note = parse_reply_and_note("<<<REPLY>>>\nOnly the reply so far")
+        self.assertEqual(reply, "Only the reply so far")
+        self.assertIsNone(note)
+
     def test_stance_prompt_uses_full_persona_without_defaulting_to_center(self):
         self.agent.profile["background"] = "A locally grounded background from JSON."
         self.agent.profile["personality"] = "blunt; very sure"
@@ -859,6 +914,66 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertIn("Aim for no more than 90 tokens", call["user"])
         self.assertIn("never exceed 120 tokens", call["user"])
         self.assertEqual(call["max_tokens"], 120)
+
+    def test_reply_and_update_parses_markers_in_one_call(self):
+        def complete(system, user, *, max_tokens, seed):
+            self.calls.append({"user": user, "max_tokens": max_tokens})
+            return (
+                "<<<REPLY>>>\nThe border is already too loose.\n"
+                "<<<NOTE>>>\nI still want fewer admissions.\n[stance=0.4]"
+            )
+
+        model = PromptedDiscussionModel(complete, seed=77)
+        reply, note = model.write_reply_and_update(
+            self.agent, self.topic, -0.35, "Dana: admit fewer.", []
+        )
+        self.assertEqual(reply, "The border is already too loose.")
+        self.assertIn("[stance=0.4]", note)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(
+            self.calls[0]["max_tokens"],
+            DEFAULT_GENERATION_LIMITS.reply_max_tokens
+            + DEFAULT_GENERATION_LIMITS.reflection_max_tokens,
+        )
+        self.assertIn("Dana: admit fewer.", self.calls[0]["user"])
+        self.assertIn("<<<REPLY>>>", self.calls[0]["user"])
+
+    def test_truncated_reply_and_update_shortens_without_resending_posts(self):
+        calls = []
+
+        def complete(system, user, *, max_tokens, seed):
+            calls.append(user)
+            if len(calls) == 1:
+                raise CompletionTokenLimitError(
+                    "length",
+                    text="<<<REPLY>>>\nA very long unfinished reply about capacity",
+                )
+            if "Shorten the forum reply" in user:
+                return "Capacity is the limit."
+            if "Write a private first-person note" in user:
+                return "I still want fewer admissions.\n[stance=0.35]"
+            return "unused"
+
+        model = PromptedDiscussionModel(
+            complete, seed=77, token_limit_retries=1, retry_backoff_seconds=0
+        )
+        reply, note = model.write_reply_and_update(
+            self.agent,
+            self.topic,
+            -0.35,
+            "Issue: immigration\n[09:00] Dana: admit fewer immigrants.",
+            [],
+        )
+        self.assertEqual(reply, "Capacity is the limit.")
+        self.assertIn("[stance=0.35]", note)
+        self.assertIn("Dana: admit fewer immigrants.", calls[0])
+        self.assertTrue(any("Shorten the forum reply" in user for user in calls[1:]))
+        self.assertTrue(
+            any("Write a private first-person note" in user for user in calls[1:])
+        )
+        for later in calls[1:]:
+            self.assertNotIn("Dana: admit fewer immigrants.", later)
+            self.assertNotIn("Assigned stance:", later)
 
     def test_stance_answer_uses_standardized_question_and_budget(self):
         self.model.answer_stance_question(self.agent, self.topic)
@@ -1259,6 +1374,15 @@ class EnvironmentTests(unittest.TestCase):
                 )
                 self.assertEqual(os.environ["OPENROUTER_APP_NAME"], "Agent Agora")
 
+def _fake_discussion_completion(system, user, *, max_tokens, seed):
+    if "<<<REPLY>>>" in user:
+        return (
+            "<<<REPLY>>>\nModel-generated forum text.\n"
+            "<<<NOTE>>>\nNoted.\n[stance=0.1]"
+        )
+    return "Model-generated forum text."
+
+
 class RunnerTests(unittest.TestCase):
     CONFIG = {
         "name": "test",
@@ -1309,21 +1433,13 @@ class RunnerTests(unittest.TestCase):
         with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch.object(
             OpenAICompatibleChatCompletion,
             "__call__",
-            return_value="Model-generated forum text.",
+            side_effect=_fake_discussion_completion,
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
         billed = result["billing"]["summary"]["request_count"]
         reflections = result["summary"]["reflection_count"]
         self.assertEqual(complete.call_count, billed)
-        self.assertEqual(
-            sum(
-                1
-                for row in result["billing"]["requests"]
-                if row["request_kind"] == "reflection"
-            ),
-            reflections,
-        )
         self.assertGreater(reflections, 0)
         self.assertEqual(
             result["experiment"]["model"], "openai_compatible:test-model"
@@ -1380,20 +1496,12 @@ class RunnerTests(unittest.TestCase):
         ), patch.object(
             OpenAICompatibleChatCompletion,
             "__call__",
-            return_value="Model-generated answer.",
+            side_effect=_fake_discussion_completion,
         ) as complete:
             result = ExperimentRunner.from_config(config).run()
 
         billed = result["billing"]["summary"]["request_count"]
         self.assertEqual(complete.call_count, billed)
-        self.assertEqual(
-            sum(
-                1
-                for row in result["billing"]["requests"]
-                if row["request_kind"] == "reflection"
-            ),
-            result["summary"]["reflection_count"],
-        )
         self.assertGreater(result["summary"]["reflection_count"], 0)
         self.assertEqual(len(scorer.batches), 2)
         self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))

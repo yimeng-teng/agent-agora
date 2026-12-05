@@ -16,11 +16,15 @@ from .prompts import (
     build_choice_prompt,
     build_choice_system_prompt,
     build_discussion_system_prompt,
+    build_note_from_reply_prompt,
     build_post_prompt,
+    build_reply_and_update_prompt,
+    build_shorten_prompt,
     build_stance_update_prompt,
     build_reply_prompt,
     build_stance_prompt,
     parse_forum_action,
+    parse_reply_and_note,
     parse_stance_tag,
 )
 
@@ -42,9 +46,13 @@ __all__ = [
     "build_choice_prompt",
     "parse_forum_action",
     "build_post_prompt",
+    "build_reply_and_update_prompt",
+    "build_shorten_prompt",
+    "build_note_from_reply_prompt",
     "build_stance_update_prompt",
     "build_reply_prompt",
     "build_stance_prompt",
+    "parse_reply_and_note",
     "parse_stance_tag",
 ]
 

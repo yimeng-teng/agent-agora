@@ -6,10 +6,18 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from ..domain import Agent, Comment, DiscussionTopic, ForumAction, MemoryRecord, Thread
+from ..domain import (
+    Agent,
+    Comment,
+    DiscussionTopic,
+    ForumAction,
+    MemoryRecord,
+    Thread,
+    get_topic,
+)
 from ..llm import LanguageModel, parse_stance_tag
 from ..memory import MemoryService
-from .view import format_comment_path
+from .view import format_comment_path, public_author
 
 
 @dataclass(slots=True)
@@ -155,36 +163,18 @@ class DiscussionEngine:
         respondents = self.rng.sample(available, k=min(replies_per_round, len(available)))
         parent = root
         for agent in respondents:
-            self._remember(agent, parent, "observed_comment", names)
-            post_so_far = format_comment_path(thread, parent, names)
-            self._revise_stance(agent, topic, post_so_far)
-            memories = self.memory.retrieve(agent, issue, parent.text)
-            parent_author = names.get(parent.author_id, parent.author_id)
-            reply = Comment(
-                id=f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
-                thread_id=thread_id,
-                author_id=agent.id,
-                issue=issue,
-                text=self.model.write_reply(
-                    agent, topic, post_so_far, memories, parent_author=parent_author
-                ),
-                stance=agent.stance_for(issue),
-                parent_id=parent.id,
+            write = self._generate_reply(agent, topic, thread, parent, names)
+            self._commit_reply(
+                thread,
+                agent,
+                parent,
+                write,
+                f"{thread_id}_comment_{len(thread.comments) + 1:03d}",
+                forum_minute=0,
+                names=names,
+                topic=topic,
             )
-            thread.add(reply)
-            self._remember(agent, reply, "authored_reply", names)
-            self._notify(
-                "reply",
-                {
-                    "agent_id": agent.id,
-                    "issue": issue,
-                    "thread_id": thread_id,
-                    "reply_index": len(thread.comments),
-                    "thread": thread,
-                },
-            )
-            self._revise_stance(agent, topic, format_comment_path(thread, reply, names))
-            parent = reply
+            parent = thread.comments[-1]
         return thread
 
     def _next_jobs(
@@ -290,20 +280,7 @@ class DiscussionEngine:
                 memories = self.memory.retrieve(agent, action.issue, topic.label)
                 return GeneratedWrite(self.model.write_post(agent, topic, memories))
             thread, parent = self._locate(threads, action.comment_id)
-            post_so_far = format_comment_path(thread, parent, names)
-            prior = agent.stance_for(topic.slug)
-            pre_text = self.model.update_stance(agent, topic, prior, post_so_far)
-            parsed = parse_stance_tag(pre_text)
-            agent.stances[topic.slug] = prior if parsed is None else parsed
-            memories = self.memory.retrieve(agent, action.issue, parent.text)
-            parent_author = names.get(parent.author_id, parent.author_id)
-            return GeneratedWrite(
-                self.model.write_reply(
-                    agent, topic, post_so_far, memories, parent_author=parent_author
-                ),
-                pre_update_text=pre_text,
-                pre_update_prior=prior,
-            )
+            return self._generate_reply(agent, topic, thread, parent, names)
 
         if len(planned) == 1:
             return [generate(planned[0])]
@@ -366,18 +343,75 @@ class DiscussionEngine:
             return
 
         thread, parent = self._locate(threads, action.comment_id)
-        topic = topic_by_slug[parent.issue]
+        self._commit_reply(
+            thread,
+            agent,
+            parent,
+            write,
+            f"{thread.id}_c{forum_minute:04d}",
+            forum_minute=forum_minute,
+            names=names,
+            topic=topic_by_slug[parent.issue],
+        )
+
+    def _locate(self, threads: list[Thread], comment_id: str | None) -> tuple[Thread, Comment]:
+        if not comment_id:
+            raise ValueError("reply is missing comment_id")
+        for thread in threads:
+            if thread.root.id == comment_id:
+                return thread, thread.root
+            for comment in thread.comments:
+                if comment.id == comment_id:
+                    return thread, comment
+        raise KeyError(f"unknown comment: {comment_id}")
+
+    def _generate_reply(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        thread: Thread,
+        parent: Comment,
+        names: dict[str, str],
+    ) -> GeneratedWrite:
+        post_so_far = format_comment_path(thread, parent, names)
+        prior = agent.stance_for(topic.slug)
+        memories = self.memory.retrieve(agent, topic.slug, parent.text)
+        parent_author = public_author(parent.author_id, names)
+        reply, note = self.model.write_reply_and_update(
+            agent, topic, prior, post_so_far, memories, parent_author=parent_author
+        )
+        parsed = parse_stance_tag(note)
+        agent.stances[topic.slug] = prior if parsed is None else parsed
+        return GeneratedWrite(
+            reply, pre_update_text=note, pre_update_prior=prior
+        )
+
+    def _commit_reply(
+        self,
+        thread: Thread,
+        agent: Agent,
+        parent: Comment,
+        write: GeneratedWrite,
+        comment_id: str,
+        *,
+        forum_minute: int,
+        names: dict[str, str],
+        topic: DiscussionTopic | None = None,
+    ) -> None:
         self._remember(agent, parent, "observed_comment", names)
         if write.pre_update_text is not None and write.pre_update_prior is not None:
             self._store_stance_update(
-                agent, topic, write.pre_update_text, write.pre_update_prior
+                agent,
+                topic or get_topic(parent.issue),
+                write.pre_update_text,
+                write.pre_update_prior,
             )
         reply = Comment(
-            id=f"{thread.id}_c{forum_minute:04d}",
+            id=comment_id,
             thread_id=thread.id,
             author_id=agent.id,
             issue=parent.issue,
-            text=text,
+            text=write.text,
             stance=agent.stance_for(parent.issue),
             parent_id=parent.id,
             forum_minute=forum_minute,
@@ -394,18 +428,6 @@ class DiscussionEngine:
                 "thread": thread,
             },
         )
-        self._revise_stance(agent, topic, format_comment_path(thread, reply, names))
-
-    def _locate(self, threads: list[Thread], comment_id: str | None) -> tuple[Thread, Comment]:
-        if not comment_id:
-            raise ValueError("reply is missing comment_id")
-        for thread in threads:
-            if thread.root.id == comment_id:
-                return thread, thread.root
-            for comment in thread.comments:
-                if comment.id == comment_id:
-                    return thread, comment
-        raise KeyError(f"unknown comment: {comment_id}")
 
     def _choose_root_author(
         self, agents: list[Agent], exclude_author_id: str | None
@@ -416,15 +438,6 @@ class DiscussionEngine:
         if not candidates:
             candidates = agents
         return self.rng.choice(candidates)
-
-    def _revise_stance(
-        self, agent: Agent, topic: DiscussionTopic, post_text: str
-    ) -> None:
-        prior = agent.stance_for(topic.slug)
-        text = self.model.update_stance(agent, topic, prior, post_text)
-        parsed = parse_stance_tag(text)
-        agent.stances[topic.slug] = prior if parsed is None else parsed
-        self._store_stance_update(agent, topic, text, prior)
 
     def _store_stance_update(
         self,
@@ -459,7 +472,7 @@ class DiscussionEngine:
         kind: str,
         names: dict[str, str],
     ) -> None:
-        speaker = names.get(comment.author_id, comment.author_id)
+        speaker = public_author(comment.author_id, names)
         if comment.author_id == agent.id:
             labeled = f"I wrote: {comment.text}"
         else:
@@ -514,7 +527,7 @@ def _catalog(
             {
                 "id": comment.id,
                 "issue": comment.issue,
-                "author": names.get(comment.author_id, comment.author_id),
+                "author": public_author(comment.author_id, names),
                 "author_id": comment.author_id,
                 "forum_minute": comment.forum_minute,
                 "parent_id": comment.parent_id,

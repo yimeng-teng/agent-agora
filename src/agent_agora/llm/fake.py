@@ -31,6 +31,21 @@ class DeterministicLanguageModel:
             f"I hold {self._position(agent.stance_for(topic.slug))}.{recalled}"
         )
 
+    def write_reply_and_update(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        prior: float,
+        post_text: str,
+        memories: list[MemoryRecord],
+        parent_author: str = "",
+    ) -> tuple[str, str]:
+        note = self.update_stance(agent, topic, prior, post_text)
+        reply = self.write_reply(
+            agent, topic, post_text, memories, parent_author=parent_author
+        )
+        return reply, note
+
     def choose_action(
         self,
         agent: Agent,

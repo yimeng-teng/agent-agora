@@ -23,11 +23,15 @@ from .prompts import (
     build_choice_prompt,
     build_choice_system_prompt,
     build_discussion_system_prompt,
+    build_note_from_reply_prompt,
     build_post_prompt,
+    build_reply_and_update_prompt,
+    build_shorten_prompt,
     build_stance_update_prompt,
     build_reply_prompt,
     build_stance_prompt,
     parse_forum_action,
+    parse_reply_and_note,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -44,6 +48,17 @@ class CompletionResponse:
 
 class CompletionTokenLimitError(RuntimeError):
     """Raised when a provider truncates a completion at the requested limit."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        text: str = "",
+        accounting: Mapping[str, Any] | None = None,
+    ):
+        super().__init__(message)
+        self.text = text
+        self.accounting = dict(accounting or {})
 
 
 class TransientCompletionError(RuntimeError):
@@ -68,8 +83,9 @@ class DiscussionCompletion(Protocol):
 class PromptedDiscussionModel:
     """Generate posts, replies, and stance answers with a shared length budget.
 
-    Truncated provider output is discarded. A length hit rebuilds that
-    request's prompt with a tighter instructed max; the API cap stays put.
+    Truncated post/stance/choice output is discarded and retried with a
+    tighter instructed max. A truncated reply+note keeps the fragment and
+    shortens only that fragment, without resending the thread.
     """
 
     def __init__(
@@ -123,6 +139,104 @@ class PromptedDiscussionModel:
                 parent_author=parent_author,
             ),
             agent=agent,
+        )
+
+    def write_reply_and_update(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        prior: float,
+        post_text: str,
+        memories: list[MemoryRecord],
+        parent_author: str = "",
+    ) -> tuple[str, str]:
+        limits = self.limits
+        api_max = limits.reply_max_tokens + limits.reflection_max_tokens
+        system = build_discussion_system_prompt(limits)
+        user = build_reply_and_update_prompt(
+            agent, topic, post_text, memories, limits, parent_author=parent_author
+        )
+        base_seed = _stable_seed(
+            _agent_generation_seed(agent, self.seed), "reply", user
+        )
+        response: str | CompletionResponse | None = None
+        for attempt in range(self.token_limit_retries + 1):
+            seed = (base_seed + attempt) & 0x7FFFFFFF
+            try:
+                response = self.complete(
+                    system, user, max_tokens=api_max, seed=seed
+                )
+                break
+            except CompletionTokenLimitError as error:
+                self._record("reply", error.accounting)
+                return self._finish_truncated_reply_and_note(agent, error.text)
+            except TransientCompletionError as error:
+                if attempt == self.token_limit_retries:
+                    raise
+                delay = _retry_delay(self.retry_backoff_seconds, attempt, error)
+                if delay:
+                    time.sleep(delay)
+        if response is None:
+            raise RuntimeError("discussion model returned an empty reply")
+        raw = self._record_response("reply", response)
+        reply, note = parse_reply_and_note(raw)
+        if not reply:
+            raise RuntimeError("discussion model returned an empty reply")
+        if not note:
+            note = self._note_from_reply(agent, reply)
+        return reply, note
+
+    def _finish_truncated_reply_and_note(
+        self, agent: Agent, truncated: str
+    ) -> tuple[str, str]:
+        reply, note = parse_reply_and_note(truncated)
+        if not reply:
+            reply = (truncated or "").strip()
+        if not reply:
+            raise RuntimeError("discussion model returned an empty reply")
+        reply = self._shorten(agent, "reply", reply)
+        if note:
+            note = self._shorten(agent, "reflection", note)
+        else:
+            note = self._note_from_reply(agent, reply)
+        return reply, note
+
+    def _shorten(self, agent: Agent, kind: str, text: str) -> str:
+        return self._complete(
+            kind,
+            lambda limits: build_shorten_prompt(text, kind=kind, limits=limits),
+            agent=agent,
+        )
+
+    def _note_from_reply(self, agent: Agent, reply: str) -> str:
+        return self._complete(
+            "reflection",
+            lambda limits: build_note_from_reply_prompt(reply, limits),
+            agent=agent,
+        )
+
+    def _record_response(
+        self, request_kind: str, response: str | CompletionResponse
+    ) -> str:
+        if isinstance(response, CompletionResponse):
+            self._record(request_kind, response.accounting)
+            return response.text.strip()
+        self._record(request_kind, None)
+        return response.strip()
+
+    def _record(self, request_kind: str, accounting: Mapping[str, Any] | None) -> None:
+        if accounting:
+            self._billing_records.append({"request_kind": request_kind, **accounting})
+            return
+        self._billing_records.append(
+            {
+                "request_kind": request_kind,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cost_usd": None,
+                "cost_source": "unavailable",
+            }
         )
 
     def answer_stance_question(
@@ -213,23 +327,7 @@ class PromptedDiscussionModel:
                 )
                 if delay:
                     time.sleep(delay)
-        if isinstance(response, CompletionResponse):
-            text = response.text.strip()
-            self._billing_records.append(
-                {"request_kind": request_kind, **response.accounting}
-            )
-        else:
-            text = response.strip()
-            self._billing_records.append(
-                {
-                    "request_kind": request_kind,
-                    "prompt_tokens": 0,
-                    "completion_tokens": 0,
-                    "total_tokens": 0,
-                    "cost_usd": None,
-                    "cost_source": "unavailable",
-                }
-            )
+        text = self._record_response(request_kind, response)
         if not text:
             raise RuntimeError(f"discussion model returned an empty {request_kind}")
         return text
@@ -370,12 +468,15 @@ class OpenAICompatibleChatCompletion:
             text = str(choice["message"]["content"])
         except (KeyError, IndexError, TypeError) as exc:
             raise RuntimeError("discussion generation response has an invalid shape") from exc
+        accounting = self._accounting(result, choice)
         if choice.get("finish_reason") == "length":
             raise CompletionTokenLimitError(
                 "discussion generation reached its hard token limit; refusing to archive "
-                "possibly truncated text"
+                "possibly truncated text",
+                text=text,
+                accounting=accounting,
             )
-        return CompletionResponse(text=text, accounting=self._accounting(result, choice))
+        return CompletionResponse(text=text, accounting=accounting)
 
     def _accounting(
         self, result: Mapping[str, Any], choice: Mapping[str, Any]

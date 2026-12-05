@@ -142,6 +142,90 @@ Relevant memories:
 {_memory_context(memories)}"""
 
 
+def build_reply_and_update_prompt(
+    agent: Agent,
+    topic: DiscussionTopic,
+    post_text: str,
+    memories: list[MemoryRecord],
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+    parent_author: str = "",
+) -> str:
+    parent_name = parent_author or "the parent commenter"
+    own_name = agent.display_name
+    return f"""Read the assigned stance and the posts, then write a public reply and a private stance note.
+
+Use this exact layout:
+<<<REPLY>>>
+<forum reply>
+<<<NOTE>>>
+<private first-person note>
+[stance=X]
+
+The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. The NOTE is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag codes the view just expressed; this person does not know it.
+
+Do not mention, guess, or refer to a numeric ideology score in the reply or the note. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
+
+Assigned stance:
+{_position_calibration(agent, topic, detailed=False)}
+
+Profile:
+{_profile_context(agent)}
+
+Issue: {topic.label}
+
+Posts:
+{post_text.strip() or "None."}
+
+Relevant memories:
+{_memory_context(memories)}"""
+
+
+def build_shorten_prompt(
+    text: str,
+    *,
+    kind: str,
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+) -> str:
+    if kind == "reply":
+        target, cap = limits.reply_target_tokens, limits.reply_max_tokens
+        what = "forum reply"
+    else:
+        target, cap = limits.reflection_target_tokens, limits.reflection_max_tokens
+        what = "private stance note"
+    return f"""Shorten the {what} to at most {target} tokens; never exceed {cap} tokens. Keep the meaning. Return only the shortened {what}.
+
+Text:
+{text.strip()}"""
+
+
+def build_note_from_reply_prompt(
+    reply_text: str,
+    limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
+) -> str:
+    return f"""Write a private first-person note on the view expressed in the forum reply below. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). Return only the note and the tag.
+
+Reply:
+{reply_text.strip()}"""
+
+
+def parse_reply_and_note(text: str) -> tuple[str | None, str | None]:
+    blob = (text or "").strip()
+    if not blob:
+        return None, None
+    lower = blob.lower()
+    reply_at = lower.find("<<<reply>>>")
+    note_at = lower.find("<<<note>>>")
+    if reply_at < 0:
+        return None, None
+    reply_start = reply_at + len("<<<REPLY>>>")
+    if note_at < 0:
+        reply = blob[reply_start:].strip()
+        return reply or None, None
+    reply = blob[reply_start:note_at].strip()
+    note = blob[note_at + len("<<<NOTE>>>"):].strip()
+    return reply or None, note or None
+
+
 def build_stance_prompt(
     agent: Agent,
     topic: DiscussionTopic,
@@ -214,24 +298,34 @@ def build_choice_prompt(
     catalog: Sequence[Mapping[str, Any]],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    options = "\n".join(
-        f"- {json.dumps(action.as_json(), ensure_ascii=False)}" for action in legal_actions
-    )
     visible = "\n".join(_catalog_line(item) for item in catalog) or "None yet."
+    post_issues = sorted(
+        {action.issue for action in legal_actions if action.kind == "post"}
+    )
+    post_line = (
+        "To start a thread, return {\"type\":\"post\",\"issue\":\"<slug>\"} "
+        f"with slug one of: {', '.join(post_issues)}."
+        if post_issues
+        else ""
+    )
+    can_reply = any(action.kind == "reply" for action in legal_actions)
+    reply_line = (
+        "To reply, return {\"type\":\"reply\",\"comment_id\":\"<id>\"} using an id "
+        "from Visible comments. You may reply anywhere in that list, including your "
+        "own posts. Do not invent ids."
+        if can_reply
+        else ""
+    )
     return f"""Choose exactly one legal action. Aim for no more than {limits.choice_target_tokens} tokens and never exceed {limits.choice_max_tokens} tokens.
 
-Pick a new post if that is the legal action. Pick a reply if a specific visible comment is more worth answering. You may reply anywhere in the visible tree, including your own posts. Only comments listed below are in view; do not invent ids or issues. Authors are shown by the names other participants see.
+You are {agent.display_name}. Other people appear only as display names. You do not see their profiles or political-group labels (liberal/conservative, moderate/extreme). Do not infer those labels.
 
-Profile:
-{_profile_context(agent)}
+{" ".join(part for part in (post_line, reply_line) if part)} Only comments listed below are in view.
 
 Visible comments:
 {visible}
 
-Legal actions:
-{options}
-
-Return only JSON, either {{"type":"post","issue":"<slug>"}} or {{"type":"reply","comment_id":"<id>"}}."""
+Return only JSON."""
 
 
 _STANCE_TAG = re.compile(r"\[stance=(-?\d+(?:\.\d+)?)\]")
@@ -306,7 +400,7 @@ def _extract_json_object(text: str) -> dict[str, Any] | None:
 def _catalog_line(item: Mapping[str, Any]) -> str:
     snippet = re.sub(r"\s+", " ", str(item.get("text") or "")).strip()[:160]
     parent = item.get("parent_id") or "root"
-    author = item.get("author") or item.get("author_id")
+    author = str(item.get("author") or "").strip() or "Anonymous"
     return (
         f"- id={item.get('id')} issue={item.get('issue')} "
         f"author={author} time={_catalog_clock(item.get('forum_minute', 0))} "
@@ -385,11 +479,7 @@ def _profile_context(agent: Agent) -> str:
         )
         if part
     )
-    outlook = (
-        profile.get("political_outlook")
-        or profile.get("ideology")
-        or agent.group.value.replace("_", " ")
-    )
+    outlook = profile.get("political_outlook") or profile.get("ideology") or ""
     background = str(profile.get("background") or "").strip()
     return "\n".join(
         part
@@ -398,7 +488,7 @@ def _profile_context(agent: Agent) -> str:
             f"Background: {background}" if background else "",
             f"Voice: {profile.get('personality') or 'natural conversational English'}",
             f"Lived context: {lived}" if lived else "Lived context: not specified",
-            f"Political outlook: {outlook}",
+            f"Political outlook: {outlook}" if outlook else "",
         )
         if part
     )

@@ -20,6 +20,16 @@ class LanguageModel(Protocol):
         parent_author: str = "",
     ) -> str: ...
 
+    def write_reply_and_update(
+        self,
+        agent: Agent,
+        topic: DiscussionTopic,
+        prior: float,
+        post_text: str,
+        memories: list[MemoryRecord],
+        parent_author: str = "",
+    ) -> tuple[str, str]: ...
+
     def answer_stance_question(
         self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""
     ) -> str: ...

@@ -6,6 +6,11 @@ from collections.abc import Mapping, Sequence
 from ..domain import Comment, Thread
 
 
+def public_author(author_id: str, names: Mapping[str, str] | None = None) -> str:
+    """Forum-visible name only; never the internal group-tagged agent id."""
+    return (names or {}).get(author_id) or "Anonymous"
+
+
 def format_comment_path(
     thread: Thread,
     comment: Comment,
@@ -27,7 +32,7 @@ def format_comment_path(
     chain.reverse()
     lines = [f"Issue: {thread.issue}  thread={thread.id}"]
     for depth, item in enumerate(chain):
-        author = names.get(item.author_id, item.author_id)
+        author = public_author(item.author_id, names)
         indent = "  " * depth
         lines.append(f"{indent}[{_clock(item.forum_minute)}] {author}: {item.text}")
     return "\n".join(lines)
@@ -183,7 +188,7 @@ def _render_comment(
 ) -> list[str]:
     if comment.id not in visible:
         return []
-    author = names.get(comment.author_id, comment.author_id)
+    author = public_author(comment.author_id, names)
     indent = "  " * depth
     line = f"{indent}[{_clock(comment.forum_minute)}] {author}: {comment.text}"
     lines = [line]
