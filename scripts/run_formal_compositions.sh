@@ -5,6 +5,11 @@
 #   bash scripts/run_formal_compositions.sh
 #   bash scripts/run_formal_compositions.sh --dry-run
 #   bash scripts/run_formal_compositions.sh --resume-only   # only running/ checkpoints
+#
+# Two subprocesses share a fifo: prepare (profile + pretest stance) stays
+# serial, discussion (OpenRouter) stays serial, and the next seed's stance
+# can run while the previous seed is still in discussion.
+# One MPNet process stays on GPU; both workers encode through AGENT_AGORA_MPNET_URL.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -15,12 +20,20 @@ ANCHOR_SHA256=41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118
 N_ISSUES=3
 
 COMPOSITIONS=(
+  # balanced
+  "4 4 4 4"
+
+  # conservative
   "0 0 8 8"
+  "2 2 6 6"
+
+  # liberal
   "6 6 2 2"
   "8 8 0 0"
+
+  # extreme
   "2 6 2 6"
   "0 8 0 8"
-  "8 0 8 0"
 )
 
 DRY_RUN=0
@@ -312,7 +325,10 @@ run_experiment() {
   fi
 }
 
-run_seed() {
+# Set by prepare_seed on success: empty, or a running/paused checkpoint path.
+PREPARE_RESUME=""
+
+prepare_seed() {
   local lm="$1" le="$2" cm="$3" ce="$4" seed="$5"
   local name cond_dir output_root profile_path stance_csv expected live writes scored
   name="$(slug "$lm" "$le" "$cm" "$ce")"
@@ -321,10 +337,11 @@ run_seed() {
   expected=$(( (lm + le + cm + ce) * N_ISSUES ))
   profile_path="${cond_dir}/formal_profiles/seed${seed}.json"
   stance_csv="${cond_dir}/formal_stances/seed${seed}.csv"
+  PREPARE_RESUME=""
 
   if [[ -n "$(completed_dirs "$output_root" "$seed")" ]]; then
     echo "skip completed ${name} seed=${seed}" >&2
-    return 0
+    return 1
   fi
 
   live=""
@@ -332,18 +349,18 @@ run_seed() {
     writes="$(checkpoint_writes "$live")"
     echo "== ${name} seed=${seed}  resume discussion ${writes}/216 from ${live} ==" >&2
     if ((DRY_RUN)); then
-      return 0
+      return 1
     fi
-    run_experiment "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" "$live" || return 0
+    PREPARE_RESUME="$live"
     return 0
   elif (($? == 2)); then
     append_failure "$name" "$seed" "experiment" "multiple running checkpoints"
-    return 0
+    return 1
   fi
 
   if ((RESUME_ONLY)); then
     echo "skip not-started ${name} seed=${seed}" >&2
-    return 0
+    return 1
   fi
 
   scored="$(scored_stance_rows "$stance_csv")"
@@ -360,32 +377,164 @@ run_seed() {
       echo "  would resume pretest from ${scored}/${expected}" >&2
     fi
     echo "  would start discussion from 0/216" >&2
-    return 0
+    return 1
   fi
 
   mkdir -p "${cond_dir}/formal_profiles" "${cond_dir}/formal_stances" "${cond_dir}/configs"
   if [[ -f "$profile_path" ]]; then
     echo "reuse profile ${profile_path}" >&2
   else
-    export_profiles "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" || return 0
+    export_profiles "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" || return 1
   fi
   if ((scored >= expected)); then
     echo "reuse stance ${stance_csv} (${scored}/${expected})" >&2
   else
     echo "resume stance ${scored}/${expected}" >&2
-    generate_stances "$cond_dir" "$seed" "$name" "$profile_path" || return 0
+    generate_stances "$cond_dir" "$seed" "$name" "$profile_path" || return 1
   fi
   validate_stances "$cond_dir" "$seed" "$name" "$stance_csv"
-  run_experiment "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" || return 0
+  echo "queue discussion ${name} seed=${seed}" >&2
+  return 0
+}
+
+enqueue_job() {
+  printf '%s|%s|%s|%s|%s|%s\n' "$1" "$2" "$3" "$4" "$5" "$6" >&3
+}
+
+prepare_worker() {
+  local row lm le cm ce seed
+  echo "prepare worker pid=$$" >&2
+  for row in "${COMPOSITIONS[@]}"; do
+    read -r lm le cm ce <<<"$row"
+    for seed in "${SEEDS[@]}"; do
+      if prepare_seed "$lm" "$le" "$cm" "$ce" "$seed"; then
+        enqueue_job "$lm" "$le" "$cm" "$ce" "$seed" "$PREPARE_RESUME"
+      fi
+    done
+  done
+  echo "prepare worker done" >&2
+}
+
+run_queued_job() {
+  local lm="$1" le="$2" cm="$3" ce="$4" seed="$5" resume_from="${6:-}"
+  local name cond_dir
+  name="$(slug "$lm" "$le" "$cm" "$ce")"
+  cond_dir="${BATCH_ROOT}/${name}"
+  echo "== ${name} seed=${seed}  discussion ==" >&2
+  run_experiment "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" "$resume_from" || true
+}
+
+run_worker() {
+  local lm le cm ce seed resume_from
+  echo "discussion worker pid=$$" >&2
+  while IFS='|' read -r lm le cm ce seed resume_from; do
+    run_queued_job "$lm" "$le" "$cm" "$ce" "$seed" "$resume_from"
+  done
+  echo "discussion worker done" >&2
+}
+
+PIPE=""
+PREPARE_PID=""
+RUN_PID=""
+MPNET_PID=""
+MPNET_OWNED=0
+MPNET_PORT="${MPNET_PORT:-8766}"
+
+wait_mpnet_server() {
+  python - "$AGENT_AGORA_MPNET_URL" "${MPNET_PID:-}" <<'PY'
+import json, os, sys, time, urllib.request
+url = sys.argv[1].rstrip("/") + "/health"
+pid = sys.argv[2] if len(sys.argv) > 2 and sys.argv[2] else ""
+for _ in range(180):
+    if pid:
+        try:
+            os.kill(int(pid), 0)
+        except OSError:
+            print("mpnet server process exited", file=sys.stderr)
+            raise SystemExit(1)
+    try:
+        with urllib.request.urlopen(url, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        if payload.get("ok"):
+            print(f"mpnet server ready: {payload}", file=sys.stderr)
+            raise SystemExit(0)
+    except Exception:
+        time.sleep(1)
+print("mpnet server did not become ready", file=sys.stderr)
+raise SystemExit(1)
+PY
+}
+
+start_mpnet_server() {
+  if [[ -n "${AGENT_AGORA_MPNET_URL:-}" ]]; then
+    echo "reuse AGENT_AGORA_MPNET_URL=${AGENT_AGORA_MPNET_URL}" >&2
+    MPNET_OWNED=0
+    wait_mpnet_server
+    return
+  fi
+  export AGENT_AGORA_MPNET_URL="http://127.0.0.1:${MPNET_PORT}"
+  echo "+ PYTHONPATH=src python -m agent_agora.measurement.embed_server --port ${MPNET_PORT}" >&2
+  env PYTHONPATH=src python -m agent_agora.measurement.embed_server \
+    --port "$MPNET_PORT" \
+    --model sentence-transformers/all-mpnet-base-v2 \
+    --revision e8c3b32edf5434bc2275fc9bab85f82640a19130 \
+    --device cuda \
+    --cache-dir models/sentence-transformers &
+  MPNET_PID=$!
+  MPNET_OWNED=1
+  wait_mpnet_server
+}
+
+cleanup_pipeline() {
+  local rc=$?
+  trap - EXIT INT TERM
+  if [[ -n "$PREPARE_PID" ]]; then
+    kill "$PREPARE_PID" 2>/dev/null || true
+  fi
+  if [[ -n "$RUN_PID" ]]; then
+    kill "$RUN_PID" 2>/dev/null || true
+  fi
+  if ((MPNET_OWNED)) && [[ -n "$MPNET_PID" ]]; then
+    kill "$MPNET_PID" 2>/dev/null || true
+  fi
+  [[ -n "$PREPARE_PID" ]] && wait "$PREPARE_PID" 2>/dev/null || true
+  [[ -n "$RUN_PID" ]] && wait "$RUN_PID" 2>/dev/null || true
+  ((MPNET_OWNED)) && [[ -n "$MPNET_PID" ]] && wait "$MPNET_PID" 2>/dev/null || true
+  [[ -n "$PIPE" ]] && rm -f "$PIPE"
+  exit "$rc"
+}
+
+run_pipeline() {
+  PIPE="${BATCH_ROOT}/.ready.fifo"
+  rm -f "$PIPE"
+  mkfifo "$PIPE"
+  trap cleanup_pipeline EXIT INT TERM
+  start_mpnet_server || exit 1
+  prepare_worker 3>"$PIPE" &
+  PREPARE_PID=$!
+  run_worker <"$PIPE" &
+  RUN_PID=$!
+  wait "$PREPARE_PID"
+  wait "$RUN_PID"
+  trap - EXIT INT TERM
+  if ((MPNET_OWNED)) && [[ -n "$MPNET_PID" ]]; then
+    kill "$MPNET_PID" 2>/dev/null || true
+    wait "$MPNET_PID" 2>/dev/null || true
+  fi
+  rm -f "$PIPE"
 }
 
 ensure_fail_log
-for row in "${COMPOSITIONS[@]}"; do
-  read -r lm le cm ce <<<"$row"
-  for seed in "${SEEDS[@]}"; do
-    run_seed "$lm" "$le" "$cm" "$ce" "$seed"
+if ((DRY_RUN)); then
+  for row in "${COMPOSITIONS[@]}"; do
+    read -r lm le cm ce <<<"$row"
+    for seed in "${SEEDS[@]}"; do
+      prepare_seed "$lm" "$le" "$cm" "$ce" "$seed" || true
+    done
   done
-done
+else
+  run_pipeline
+fi
 echo >&2
 if ((DRY_RUN)); then
   echo "dry-run only. failures log: ${FAILED_LOG}" >&2

@@ -3,18 +3,53 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
+import urllib.error
+import urllib.request
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
 from ..domain import DiscussionTopic, OpinionOutcome
 
+MPNET_SERVER_ENV = "AGENT_AGORA_MPNET_URL"
+
 
 class SentenceEmbedder(Protocol):
     """Small subset of the sentence-transformers interface used by the scorer."""
 
     def encode(self, sentences: list[str], **kwargs: Any) -> Any: ...
+
+
+class HttpSentenceEmbedder:
+    """Encode via a process that already holds MPNet on GPU."""
+
+    def __init__(self, url: str, timeout: float = 300.0):
+        self.url = url.rstrip("/")
+        self.timeout = timeout
+
+    def encode(self, sentences: list[str], **kwargs: Any) -> list[list[float]]:
+        payload = json.dumps({"texts": list(sentences)}).encode("utf-8")
+        request = urllib.request.Request(
+            f"{self.url}/encode",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                body = json.loads(response.read().decode("utf-8"))
+        except urllib.error.URLError as error:
+            raise RuntimeError(
+                f"MPNet server unreachable at {self.url}; "
+                f"start `python -m agent_agora.measurement.embed_server` "
+                f"or unset {MPNET_SERVER_ENV}"
+            ) from error
+        vectors = body.get("vectors")
+        if not isinstance(vectors, list) or len(vectors) != len(sentences):
+            raise RuntimeError(f"MPNet server returned an unexpected payload: {body!r}")
+        return vectors
 
 
 class EmbeddedScorePlaceholder:
@@ -409,6 +444,7 @@ def make_stance_scorer(
     device = settings.get("device")
     cache_folder = settings.get("cache_dir")
     revision = settings.get("revision", MpnetStanceScorer.DEFAULT_REVISION)
+    server = str(settings.get("server") or os.environ.get(MPNET_SERVER_ENV) or "").strip()
     scorer_kwargs = dict(
         model_name=model_name,
         device=str(device) if device is not None else None,
@@ -416,6 +452,8 @@ def make_stance_scorer(
         revision=str(revision) if revision is not None else None,
         local_files_only=bool(settings.get("local_files_only", False)),
     )
+    if server:
+        scorer_kwargs["embedder"] = HttpSentenceEmbedder(server)
     anchor_file = settings.get("anchor_file")
     if anchor_file:
         expected_sha256 = settings.get("anchor_sha256")
