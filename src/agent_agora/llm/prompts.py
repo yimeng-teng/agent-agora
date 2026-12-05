@@ -238,7 +238,7 @@ def build_stance_prompt(
     if forum:
         discussion_block = f"""You have just finished reading the forum threads you took part in on this issue. Each tree is one participation window: the path from that thread's root to your latest comment on that chain, plus the whole subtree below that comment. You did not see other issues, other branches, or threads you never posted in. Quote or react only to comments printed below; do not invent posts.
 
-Answer from this person's circumstances and from what they actually read and wrote. The printed discussion may leave the view unchanged, shift it, or polarize it. Unread discussion is not evidence.
+Answer from the policy view this person holds now after what they actually read and wrote. The printed discussion may leave the view unchanged, shift it, or polarize it. Unread discussion is not evidence.
 
 Forum threads you participated in:
 {forum}
@@ -246,10 +246,6 @@ Forum threads you participated in:
         follow = (
             "Do not reuse an experimental group label or an assigned policy slogan. "
             "State the view this person holds now."
-        )
-        check = (
-            "Speak from this person's own circumstances in the Profile. Do not invent extra "
-            "biographical details that contradict known facts."
         )
         stance_block = ""
         include_outlook = False
@@ -265,19 +261,15 @@ Forum threads you participated in:
             "extreme answers must be categorical; moderate answers must be directional with a "
             "bounded exception. Do not collapse extreme and moderate into the same wording."
         )
-        check = (
-            "Speak from this person's own circumstances in the Profile. Do not invent extra "
-            "biographical details that contradict known facts."
-        )
         stance_block = f"Assigned stance calibration:\n{calibration}\n\n"
         include_outlook = True
 
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
 {stance_block}{follow}
 
-{check}
+State only the policy view: direction, how far it goes, and any condition or exception that belongs to that view. Do not illustrate with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases. The Profile is for voice only; do not mention it in the answer.
 
-State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
+Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
 Profile:
 {_profile_context(agent, include_outlook=include_outlook)}
