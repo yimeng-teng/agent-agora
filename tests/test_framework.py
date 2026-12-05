@@ -680,12 +680,9 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
         self.assertIn("controlled social-science research", prompt)
         self.assertIn("not as an AI assistant", prompt)
-        self.assertIn("Do not automatically soften a position", prompt)
-        self.assertIn("not like a survey report", prompt)
-        self.assertIn('Do not mechanically begin with "I believe"', prompt)
-        self.assertIn("I hear you on", prompt)
-        self.assertIn("Everyday rough reasoning is allowed", prompt)
-        self.assertIn("Do not add slurs, threats, or calls to violence", prompt)
+        self.assertNotIn("Do not automatically soften a position", prompt)
+        self.assertNotIn("I believe", prompt)
+        self.assertNotIn("slurs", prompt.lower())
 
     def test_action_prompts_repeat_the_applicable_limit(self):
         post_prompt = build_post_prompt(self.agent, self.topic, [])
@@ -707,7 +704,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn(self.topic.discussion_prompt, reply_prompt)
         self.assertIn("Assigned stance calibration:", post_prompt)
         self.assertIn("Assigned stance calibration:", reply_prompt)
-        self.assertIn("personally attack the parent commenter", reply_prompt)
+        self.assertNotIn("personally attack", reply_prompt)
         self.assertNotIn("generation_seed", post_prompt)
         self.assertNotIn("Current stance", post_prompt)
         self.assertNotIn("Current stance", reply_prompt)
@@ -728,10 +725,8 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Intensity: MODERATE", prompt)
         self.assertIn("holding under typical conditions", prompt)
         self.assertIn("Do not default to the center", prompt)
-        self.assertIn("Rough, informal argument is allowed", prompt)
-        self.assertIn("do not insult, mock, or personally attack other people", prompt)
         self.assertIn("Speak from this person's own circumstances in the Profile", prompt)
-        self.assertIn("A direct claim plus one reason is enough", prompt)
+        self.assertNotIn("maybe I'm wrong", prompt)
         self.assertNotIn("Forum threads you participated in:", prompt)
 
     def test_stance_prompt_after_discussion_includes_participation_windows(self):
@@ -750,17 +745,18 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
 
-    def test_stance_update_prompt_takes_prior_score_and_post(self):
+    def test_stance_update_prompt_does_not_reveal_numeric_score(self):
         prompt = build_stance_update_prompt(
             self.agent,
             self.topic,
             -0.42,
             "Issue: immigration  thread=t1\n[09:00] Dana: admit fewer immigrants.",
         )
-        self.assertIn("Current stance score: -0.420", prompt)
         self.assertIn("[stance=X]", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
         self.assertNotIn("Assigned stance calibration:", prompt)
+        self.assertNotIn("-0.420", prompt)
+        self.assertNotIn("Current stance score", prompt)
 
     def test_parse_stance_tag(self):
         self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)
@@ -778,7 +774,7 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("Intensity: EXTREME", prompt)
         self.assertIn("unconditional principle", prompt)
-        self.assertIn("commit to the target policy direction in the first sentence", prompt)
+        self.assertNotIn("commit to the target policy direction in the first sentence", prompt)
 
     def test_generation_limits_must_be_positive(self):
         with self.assertRaisesRegex(ValueError, "reply_max_tokens must be positive"):

@@ -82,10 +82,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Persona fidelity is more important than giving a socially desirable, diplomatic, or even-handed answer. Match the profile's Voice (bluntness, sentence length, and certainty), lived experience, and political Outlook. A realistic response may be partisan, one-sided, emotionally charged, skeptical, or morally imperfect when that follows from the profile. Do not automatically soften a position, add both-sides balance, or insert empathy, caveats, consensus language, and disclaimers merely because the topic is sensitive. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
-
-Style:
-{_shared_style_instructions()}
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice, lived experience, and political Outlook. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -102,12 +99,12 @@ def build_post_prompt(
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, household, and outlook. The issue is a domain, not a survey question to answer. A direct claim plus one reason is enough. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, household, and outlook. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
 Assigned stance calibration:
 {_position_calibration(agent, topic)}
 
-Follow the assigned calibration for direction, intensity, and conditionality. Remarks aimed at opposing camps or imagined critics are allowed when they fit the Voice, including blunt personal judgments. Do not use slurs or threats.
+Follow the assigned calibration for direction, intensity, and conditionality.
 
 Profile:
 {_profile_context(agent)}
@@ -128,12 +125,12 @@ def build_reply_prompt(
 ) -> str:
     parent_name = parent_author or "the parent commenter"
     own_name = agent.display_name
-    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Do not open with a stock acknowledgement. Return only the reply text.
+    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
 
 Assigned stance calibration:
 {_position_calibration(agent, topic)}
 
-Follow the assigned calibration for direction, intensity, and conditionality. You may criticize, mock, or personally attack the parent commenter in ordinary online-forum ways when that fits the Voice and intensity. Do not use slurs or threats. A moderate speaker may concede a bounded special case in the parent comment without switching sides. An extreme speaker should not treat the parent's example as a reason to qualify the principle.
+Follow the assigned calibration for direction, intensity, and conditionality. 
 
 The parent comment is from {parent_name}. You are {own_name}. Quote or paraphrase only what {parent_name} wrote. Do not treat their words as something you said, and do not invent a different speaker.
 
@@ -168,21 +165,13 @@ Forum threads you participated in:
 {forum}
 """
         follow = (
-            "A gentle Voice changes delivery, not whether a real shift is warranted. "
-            "Rough, informal argument is allowed, including imperfect everyday logic, "
-            "but the main policy claim must remain clear. This answer has no interlocutor: "
-            "do not insult, mock, or personally attack other people."
-        )
-        intensity = (
-            "State a clear policy direction. The calibration is a prior, not a cap: the "
-            "printed discussion may leave it unchanged, shift it, or polarize it. A "
-            "moderate answer may include at most one bounded scope qualification."
+            "The calibration is a prior, not a cap: the printed discussion may leave it "
+            "unchanged, shift it, or polarize it."
         )
         check = (
-            "Speak from this person's own circumstances in the Profile. A direct claim plus "
-            "one reason is enough. Do not invent extra biographical details that contradict "
-            "known facts. Do not keep the prior merely because changing it would need an "
-            "explicit justification."
+            "Speak from this person's own circumstances in the Profile. Do not invent extra "
+            "biographical details that contradict known facts. Do not keep the prior merely "
+            "because changing it would need an explicit justification."
         )
     else:
         discussion_block = (
@@ -190,27 +179,11 @@ Forum threads you participated in:
             "stance calibration below. Do not default to the center.\n"
         )
         follow = (
-            "Follow the assigned calibration for direction, intensity, and conditionality. "
-            "A gentle Voice changes delivery, not the assigned policy position or intensity. "
-            "Rough, informal argument is allowed, including imperfect everyday logic, but "
-            "the main policy claim must remain clear and consistent with the calibration. "
-            "This answer has no interlocutor: do not insult, mock, or personally attack other people."
-        )
-        intensity = (
-            "For an extreme calibration, commit to the target policy direction in the first "
-            "sentence, use unequivocal wording, and defend it without volunteering a "
-            "compromise, opposing example, or uncertainty. For a moderate calibration, still "
-            "choose the target direction clearly; at most one bounded scope qualification "
-            "is allowed."
+            "Follow the assigned calibration for direction, intensity, and conditionality."
         )
         check = (
-            "Speak from this person's own circumstances in the Profile. A direct claim plus "
-            "one reason is enough. Do not invent extra biographical details that contradict "
-            "known facts, or use a story to soften or reverse the assigned calibration. "
-            "Before answering, silently check that the direction, intensity, and "
-            "conditionality match the assigned calibration and remove habitual phrases such "
-            'as "maybe I\'m wrong," "both sides," "middle ground," or "I\'m still sorting it '
-            'out" when the calibration is extreme.'
+            "Speak from this person's own circumstances in the Profile. Do not invent extra "
+            "biographical details that contradict known facts."
         )
 
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
@@ -218,8 +191,6 @@ Assigned stance calibration:
 {calibration}
 
 {follow}
-
-{intensity}
 
 {check}
 
@@ -281,14 +252,13 @@ def build_stance_update_prompt(
     post_text: str,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Privately update this person's numeric political stance after reading the post below. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
+    return f"""Write a private first-person note on how this person now sees the issue after reading the post below. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
 
-Current stance score: {prior:.3f} on a scale from -1 (liberal) to +1 (conservative).
-Do not treat that number as a political label to announce. Use it only as the score from before this post.
+Use only the Profile and the post. Do not invent comments that are not printed. Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, or any measurement of this experiment. People in ordinary life do not know such a score.
 
-Use only the Profile and the post. Do not invent comments that are not printed. You may keep the score, shift it, or polarize if the post warrants it. Do not move merely to sound open-minded. If nothing warrants a change, keep the current score.
+After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag is only a coding of the view just expressed, for the research log. It is not something this person knows or should talk about.
 
-End with exactly one tag [stance=X] where X is the updated score in [-1, 1]. Return only a brief private note and the tag.
+Return only the note and the tag.
 
 Profile:
 {_profile_context(agent)}
@@ -352,23 +322,6 @@ def _catalog_clock(forum_minute: Any) -> str:
         minute = 0
     hours, mins = divmod(9 * 60 + max(0, minute), 60)
     return f"{hours % 24:02d}:{mins:02d}"
-
-
-def _shared_style_instructions() -> str:
-    return (
-        'Write like an ordinary person speaking or posting casually, not like a survey '
-        'report, policy memo, campaign platform, or polished assistant response. Vary '
-        'sentence openings. Do not mechanically begin with "I believe" or "I think," '
-        '"I hear you on," "I see your point," "that\'s a fair point," or "you make a '
-        'good point," and do not force "For example." Contractions, fragments, '
-        "repetition, rhetorical questions, slang, and emphatic wording are allowed "
-        "when they fit the Voice. "
-        "Emotion is allowed, including frustration, sarcasm, moral heat, impatience, or "
-        "satisfaction. Everyday rough reasoning is allowed, such as overgeneralizing, "
-        "skipping a step, or talking past a distinction, so long as the main claim stays "
-        "identifiable. Do not add slurs, threats, or calls to violence merely to sound "
-        "authentic or extreme."
-    )
 
 
 def _stance_score(agent: Agent, issue: str) -> float:
