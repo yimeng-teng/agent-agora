@@ -82,7 +82,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice, lived experience, and political Outlook. Keep work, household, and Outlook internally consistent. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice and lived experience. Keep work and household internally consistent. Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -99,10 +99,10 @@ def build_post_prompt(
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, household, and outlook. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, and household. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
-Assigned stance:
-{_position_calibration(agent, topic, detailed=False)}
+Current view on this issue:
+{_issue_view(agent, topic)}
 
 Profile:
 {_profile_context(agent)}
@@ -125,8 +125,8 @@ def build_reply_prompt(
     own_name = agent.display_name
     return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
 
-Assigned stance:
-{_position_calibration(agent, topic, detailed=False)}
+Current view on this issue:
+{_issue_view(agent, topic)}
 
 The parent comment is from {parent_name}. You are {own_name}. Quote or paraphrase only what {parent_name} wrote. Do not treat their words as something you said, and do not invent a different speaker.
 
@@ -152,7 +152,7 @@ def build_reply_and_update_prompt(
 ) -> str:
     parent_name = parent_author or "the parent commenter"
     own_name = agent.display_name
-    return f"""Read the assigned stance and the posts, then write a public reply and a private stance note.
+    return f"""Read this person's current view on the issue and the posts, then write a public reply and a private stance note.
 
 Use this exact layout:
 <<<REPLY>>>
@@ -163,10 +163,10 @@ Use this exact layout:
 
 The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. The NOTE is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag codes the view just expressed; this person does not know it.
 
-Do not mention, guess, or refer to a numeric ideology score in the reply or the note. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
+Do not mention, guess, or refer to a numeric ideology score, or to liberal/conservative or moderate/extreme labels, in the reply or the note. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
 
-Assigned stance:
-{_position_calibration(agent, topic, detailed=False)}
+Current view on this issue:
+{_issue_view(agent, topic)}
 
 Profile:
 {_profile_context(agent)}
@@ -236,24 +236,23 @@ def build_stance_prompt(
 
     forum = forum_text.strip()
     if forum:
-        calibration = _position_calibration(agent, topic, detailed=False)
         discussion_block = f"""You have just finished reading the forum threads you took part in on this issue. Each tree is one participation window: the path from that thread's root to your latest comment on that chain, plus the whole subtree below that comment. You did not see other issues, other branches, or threads you never posted in. Quote or react only to comments printed below; do not invent posts.
 
-Treat the assigned stance below as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
+Answer from this person's circumstances and from what they actually read and wrote. The printed discussion may leave the view unchanged, shift it, or polarize it. Unread discussion is not evidence.
 
 Forum threads you participated in:
 {forum}
 """
         follow = (
-            "The assigned stance is a prior, not a cap: the printed discussion may leave it "
-            "unchanged, shift it, or polarize it."
+            "Do not reuse an experimental group label or an assigned policy slogan. "
+            "State the view this person holds now."
         )
         check = (
             "Speak from this person's own circumstances in the Profile. Do not invent extra "
-            "biographical details that contradict known facts. Do not keep the prior merely "
-            "because changing it would need an explicit justification."
+            "biographical details that contradict known facts."
         )
-        stance_header = "Assigned stance:"
+        stance_block = ""
+        include_outlook = False
     else:
         calibration = _position_calibration(agent, topic, detailed=True)
         discussion_block = (
@@ -267,20 +266,18 @@ Forum threads you participated in:
             "Speak from this person's own circumstances in the Profile. Do not invent extra "
             "biographical details that contradict known facts."
         )
-        stance_header = "Assigned stance calibration:"
+        stance_block = f"Assigned stance calibration:\n{calibration}\n\n"
+        include_outlook = True
 
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
-{stance_header}
-{calibration}
-
-{follow}
+{stance_block}{follow}
 
 {check}
 
 State the position directly and give the person's main reason. Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
 Profile:
-{_profile_context(agent)}
+{_profile_context(agent, include_outlook=include_outlook)}
 
 Question: {topic.stance_question}"""
 
@@ -347,11 +344,14 @@ def build_stance_update_prompt(
 ) -> str:
     return f"""Write a private first-person note on how this person now sees the issue after reading the post below. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
 
-Use only the Profile and the post. Do not invent comments that are not printed. Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, or any measurement of this experiment. People in ordinary life do not know such a score.
+Use only the Profile, this person's current view on the issue, and the post. Do not invent comments that are not printed. Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, liberal/conservative or moderate/extreme labels, or any measurement of this experiment. People in ordinary life do not know such a score.
 
 After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag is only a coding of the view just expressed, for the research log. It is not something this person knows or should talk about.
 
 Return only the note and the tag.
+
+Current view on this issue:
+{_issue_view(agent, topic)}
 
 Profile:
 {_profile_context(agent)}
@@ -423,6 +423,16 @@ def _stance_score(agent: Agent, issue: str) -> float:
     return agent.group.initial_stance
 
 
+def _issue_view(agent: Agent, topic: DiscussionTopic) -> str:
+    """Issue-specific policy sentence from the current numeric stance, without group labels."""
+    score = _stance_score(agent, topic.slug)
+    if score == 0:
+        liberal = agent.group.value.startswith("liberal")
+    else:
+        liberal = score < 0
+    return topic.liberal_anchor if liberal else topic.conservative_anchor
+
+
 def _position_calibration(
     agent: Agent, topic: DiscussionTopic, *, detailed: bool = False
 ) -> str:
@@ -454,7 +464,7 @@ def _position_calibration(
     return f"Direction: {direction}\nPolicy target: {target}\nIntensity: {intensity}"
 
 
-def _profile_context(agent: Agent) -> str:
+def _profile_context(agent: Agent, *, include_outlook: bool = False) -> str:
     profile = agent.profile
     name = agent.display_name
     header = ", ".join(
@@ -488,7 +498,7 @@ def _profile_context(agent: Agent) -> str:
             f"Background: {background}" if background else "",
             f"Voice: {profile.get('personality') or 'natural conversational English'}",
             f"Lived context: {lived}" if lived else "Lived context: not specified",
-            f"Political outlook: {outlook}" if outlook else "",
+            f"Political outlook: {outlook}" if include_outlook and outlook else "",
         )
         if part
     )

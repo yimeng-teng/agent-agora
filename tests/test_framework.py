@@ -675,6 +675,8 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("do not rely on the forum to truncate", prompt.lower())
         self.assertIn("controlled social-science research", prompt)
         self.assertIn("not as an AI assistant", prompt)
+        self.assertIn("Keep work and household internally consistent", prompt)
+        self.assertNotIn("Outlook internally consistent", prompt)
         self.assertNotIn("Do not automatically soften a position", prompt)
         self.assertNotIn("I believe", prompt)
         self.assertNotIn("slurs", prompt.lower())
@@ -697,15 +699,19 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn(f"Issue: {self.topic.label}", reply_prompt)
         self.assertNotIn(self.topic.discussion_prompt, post_prompt)
         self.assertNotIn(self.topic.discussion_prompt, reply_prompt)
-        self.assertIn("Assigned stance:", post_prompt)
-        self.assertIn("Assigned stance:", reply_prompt)
+        self.assertIn("Current view on this issue:", post_prompt)
+        self.assertIn("Current view on this issue:", reply_prompt)
+        self.assertIn(self.topic.liberal_anchor, post_prompt)
+        self.assertNotIn("Assigned stance:", post_prompt)
+        self.assertNotIn("Assigned stance:", reply_prompt)
+        self.assertNotIn("Direction:", post_prompt)
+        self.assertNotIn("Political outlook:", post_prompt)
         self.assertNotIn("Intensity:", post_prompt)
         self.assertNotIn("Intensity:", reply_prompt)
         self.assertNotIn("unconditional principle", post_prompt)
         self.assertNotIn("personally attack", reply_prompt)
         self.assertNotIn("generation_seed", post_prompt)
-        self.assertNotIn("Current stance", post_prompt)
-        self.assertNotIn("Current stance", reply_prompt)
+        self.assertNotIn("Keep work, household, and Outlook", post_prompt)
 
     def test_choice_prompt_does_not_repeat_catalog_ids_as_json_actions(self):
         catalog = [
@@ -754,7 +760,10 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("<<<REPLY>>>", prompt)
         self.assertIn("<<<NOTE>>>", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
-        self.assertIn("Assigned stance:", prompt)
+        self.assertIn("Current view on this issue:", prompt)
+        self.assertNotIn("Assigned stance:", prompt)
+        self.assertNotIn("Political outlook:", prompt)
+        self.assertNotIn("Direction:", prompt)
         self.assertNotIn("Legal actions:", prompt)
 
     def test_parse_reply_and_note_reads_markers_and_partial_truncation(self):
@@ -795,11 +804,11 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("Forum threads you participated in:", prompt)
         self.assertIn("[09:00] Alice: hello", prompt)
-        self.assertIn(
-            "Treat the assigned stance below as this person's prior",
-            prompt,
-        )
-        self.assertIn("The assigned stance is a prior, not a cap", prompt)
+        self.assertIn("Answer from this person's circumstances", prompt)
+        self.assertNotIn("Assigned stance:", prompt)
+        self.assertNotIn("Assigned stance calibration:", prompt)
+        self.assertNotIn("Political outlook:", prompt)
+        self.assertNotIn("Direction:", prompt)
         self.assertNotIn("Intensity:", prompt)
         self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
@@ -813,7 +822,10 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("[stance=X]", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
+        self.assertIn("Current view on this issue:", prompt)
         self.assertNotIn("Assigned stance calibration:", prompt)
+        self.assertNotIn("Political outlook:", prompt)
+        self.assertNotIn("Direction:", prompt)
         self.assertNotIn("-0.420", prompt)
         self.assertNotIn("Current stance score", prompt)
 
@@ -973,7 +985,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         )
         for later in calls[1:]:
             self.assertNotIn("Dana: admit fewer immigrants.", later)
-            self.assertNotIn("Assigned stance:", later)
+            self.assertNotIn("Current view on this issue:", later)
 
     def test_stance_answer_uses_standardized_question_and_budget(self):
         self.model.answer_stance_question(self.agent, self.topic)
