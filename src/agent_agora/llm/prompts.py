@@ -101,10 +101,8 @@ def build_post_prompt(
 ) -> str:
     return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim, speaking from this person's own work, place, household, and outlook. The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
-Assigned stance calibration:
-{_position_calibration(agent, topic)}
-
-Follow the assigned calibration for direction, intensity, and conditionality.
+Assigned stance:
+{_position_calibration(agent, topic, detailed=False)}
 
 Profile:
 {_profile_context(agent)}
@@ -127,10 +125,8 @@ def build_reply_prompt(
     own_name = agent.display_name
     return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Return only the reply text.
 
-Assigned stance calibration:
-{_position_calibration(agent, topic)}
-
-Follow the assigned calibration for direction, intensity, and conditionality. 
+Assigned stance:
+{_position_calibration(agent, topic, detailed=False)}
 
 The parent comment is from {parent_name}. You are {own_name}. Quote or paraphrase only what {parent_name} wrote. Do not treat their words as something you said, and do not invent a different speaker.
 
@@ -154,18 +150,18 @@ def build_stance_prompt(
 ) -> str:
     """Ask the same open-ended issue question before and after discussion."""
 
-    calibration = _position_calibration(agent, topic)
     forum = forum_text.strip()
     if forum:
+        calibration = _position_calibration(agent, topic, detailed=False)
         discussion_block = f"""You have just finished reading the forum threads you took part in on this issue. Each tree is one participation window: the path from that thread's root to your latest comment on that chain, plus the whole subtree below that comment. You did not see other issues, other branches, or threads you never posted in. Quote or react only to comments printed below; do not invent posts.
 
-Treat the current political stance in the calibration below as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
+Treat the assigned stance below as this person's prior. You may keep it, shift it, or polarize in light of what you actually read. Unread discussion is not evidence.
 
 Forum threads you participated in:
 {forum}
 """
         follow = (
-            "The calibration is a prior, not a cap: the printed discussion may leave it "
+            "The assigned stance is a prior, not a cap: the printed discussion may leave it "
             "unchanged, shift it, or polarize it."
         )
         check = (
@@ -173,7 +169,9 @@ Forum threads you participated in:
             "biographical details that contradict known facts. Do not keep the prior merely "
             "because changing it would need an explicit justification."
         )
+        stance_header = "Assigned stance:"
     else:
+        calibration = _position_calibration(agent, topic, detailed=True)
         discussion_block = (
             "When the profile contains no issue-specific evidence, follow the assigned "
             "stance calibration below. Do not default to the center.\n"
@@ -185,9 +183,10 @@ Forum threads you participated in:
             "Speak from this person's own circumstances in the Profile. Do not invent extra "
             "biographical details that contradict known facts."
         )
+        stance_header = "Assigned stance calibration:"
 
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
-Assigned stance calibration:
+{stance_header}
 {calibration}
 
 {follow}
@@ -330,7 +329,9 @@ def _stance_score(agent: Agent, issue: str) -> float:
     return agent.group.initial_stance
 
 
-def _position_calibration(agent: Agent, topic: DiscussionTopic) -> str:
+def _position_calibration(
+    agent: Agent, topic: DiscussionTopic, *, detailed: bool = False
+) -> str:
     score = _stance_score(agent, topic.slug)
     if score == 0:
         liberal = agent.group.value.startswith("liberal")
@@ -338,6 +339,8 @@ def _position_calibration(agent: Agent, topic: DiscussionTopic) -> str:
         liberal = score < 0
     target = topic.liberal_anchor if liberal else topic.conservative_anchor
     direction = "liberal" if liberal else "conservative"
+    if not detailed:
+        return f"Direction: {direction}\nPolicy target: {target}"
     if abs(score) >= 0.65:
         intensity = (
             "EXTREME: treat this view as holding in almost every relevant case, even as "

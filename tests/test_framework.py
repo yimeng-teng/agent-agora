@@ -702,8 +702,11 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn(f"Issue: {self.topic.label}", reply_prompt)
         self.assertNotIn(self.topic.discussion_prompt, post_prompt)
         self.assertNotIn(self.topic.discussion_prompt, reply_prompt)
-        self.assertIn("Assigned stance calibration:", post_prompt)
-        self.assertIn("Assigned stance calibration:", reply_prompt)
+        self.assertIn("Assigned stance:", post_prompt)
+        self.assertIn("Assigned stance:", reply_prompt)
+        self.assertNotIn("Intensity:", post_prompt)
+        self.assertNotIn("Intensity:", reply_prompt)
+        self.assertNotIn("unconditional principle", post_prompt)
         self.assertNotIn("personally attack", reply_prompt)
         self.assertNotIn("generation_seed", post_prompt)
         self.assertNotIn("Current stance", post_prompt)
@@ -738,10 +741,11 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Forum threads you participated in:", prompt)
         self.assertIn("[09:00] Alice: hello", prompt)
         self.assertIn(
-            "Treat the current political stance in the calibration below as this person's prior",
+            "Treat the assigned stance below as this person's prior",
             prompt,
         )
-        self.assertIn("The calibration is a prior, not a cap", prompt)
+        self.assertIn("The assigned stance is a prior, not a cap", prompt)
+        self.assertNotIn("Intensity:", prompt)
         self.assertNotIn("stay consistent", prompt.lower())
         self.assertNotIn("Do not default to the center", prompt)
 
