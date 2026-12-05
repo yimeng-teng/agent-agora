@@ -1049,6 +1049,19 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             },
         )
 
+    def test_openrouter_factory_reads_gpt4o_mini_prices_from_csv(self):
+        model = make_discussion_model(
+            {
+                "backend": "openrouter",
+                "model": "openai/gpt-4o-mini",
+                "base_url": "https://openrouter.example/api/v1",
+            },
+            experiment_seed=12,
+        )
+        self.assertEqual(model.complete.input_price_per_million, 0.15)
+        self.assertEqual(model.complete.cached_input_price_per_million, 0.075)
+        self.assertEqual(model.complete.output_price_per_million, 0.60)
+
     def test_openrouter_factory_reads_kimi_prices_from_csv(self):
         model = make_discussion_model(
             {
