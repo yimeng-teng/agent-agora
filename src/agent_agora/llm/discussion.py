@@ -6,9 +6,11 @@ import json
 import logging
 import os
 import random
+import ssl
 import time
 import urllib.error
 import urllib.request
+from http.client import IncompleteRead
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -461,6 +463,10 @@ class OpenAICompatibleChatCompletion:
         except TimeoutError as exc:
             raise TransientCompletionError(
                 "discussion generation request timed out"
+            ) from exc
+        except (ssl.SSLError, IncompleteRead, ConnectionResetError, BrokenPipeError) as exc:
+            raise TransientCompletionError(
+                f"discussion generation request failed: {exc}"
             ) from exc
 
         try:

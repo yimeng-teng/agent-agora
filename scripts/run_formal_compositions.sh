@@ -248,7 +248,7 @@ payload = {
     "replies_per_round": 8,
     "max_posts": 3,
     "total_writes": 216,
-    "parallelism": 12,
+    "parallelism": 8,
     "reflection_threshold": 4,
     "output_root": output_root,
 }

@@ -2,6 +2,7 @@ import json
 import os
 import random
 import re
+import ssl
 import tempfile
 import unittest
 from dataclasses import replace
@@ -1383,6 +1384,17 @@ class OpenAICompatibleDiscussionTests(unittest.TestCase):
             side_effect=TimeoutError("timed out"),
         ):
             with self.assertRaisesRegex(TransientCompletionError, "timed out"):
+                completion("system", "user", max_tokens=120, seed=1)
+
+    def test_ssl_error_is_classified_as_transient(self):
+        completion = OpenAICompatibleChatCompletion(
+            model="test-model", api_key_env="TEST_DISCUSSION_KEY"
+        )
+        with patch.dict(os.environ, {"TEST_DISCUSSION_KEY": "secret"}), patch(
+            "agent_agora.llm.discussion.urllib.request.urlopen",
+            side_effect=ssl.SSLError("decryption failed or bad record mac"),
+        ):
+            with self.assertRaisesRegex(TransientCompletionError, "decryption failed"):
                 completion("system", "user", max_tokens=120, seed=1)
 
 
