@@ -1,0 +1,394 @@
+#!/usr/bin/env bash
+# Batch F3 runs over (LM, LE, CM, CE) compositions.
+# Re-running is safe: completed archives are skipped; pretest CSV and
+# running/ checkpoints resume from the last finished item.
+#   bash scripts/run_formal_compositions.sh
+#   bash scripts/run_formal_compositions.sh --dry-run
+#   bash scripts/run_formal_compositions.sh --resume-only   # only running/ checkpoints
+set -uo pipefail
+cd "$(dirname "$0")/.."
+
+SEEDS=(1000 1001 1002 1003 1004)
+BATCH_ROOT=outputs/formal_f3_compositions
+FAILED_LOG="${BATCH_ROOT}/failed_runs.md"
+ANCHOR_SHA256=41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118
+N_ISSUES=3
+
+COMPOSITIONS=(
+  "0 0 8 8"
+  "6 6 2 2"
+  "8 8 0 0"
+  "2 6 2 6"
+  "0 8 0 8"
+  "8 0 8 0"
+)
+
+DRY_RUN=0
+RESUME_ONLY=0
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) DRY_RUN=1 ;;
+    --resume-only) RESUME_ONLY=1 ;;
+    *)
+      echo "unknown argument: $arg" >&2
+      echo "usage: $0 [--dry-run] [--resume-only]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+slug() { echo "lm${1}_le${2}_cm${3}_ce${4}"; }
+
+now() { date +"%Y-%m-%d %H:%M:%S %z"; }
+
+cmd_rc() {
+  local rc
+  echo "+ $*" >&2
+  "$@"
+  rc=$?
+  return "$rc"
+}
+
+ensure_fail_log() {
+  mkdir -p "$BATCH_ROOT"
+  if [[ ! -f "$FAILED_LOG" ]]; then
+    cat >"$FAILED_LOG" <<'EOF'
+# Failed F3 composition runs
+
+| time | composition | seed | stage | detail |
+|---|---|---:|---|---|
+EOF
+  fi
+}
+
+append_failure() {
+  local composition="$1" seed="$2" stage="$3" detail="$4"
+  ensure_fail_log
+  detail="${detail//|/\/}"
+  echo "| $(now) | \`${composition}\` | ${seed} | ${stage} | ${detail} |" >>"$FAILED_LOG"
+  echo "FAILED ${composition} seed=${seed} [${stage}] ${detail}" >&2
+}
+
+completed_dirs() {
+  local output_root="$1" seed="$2"
+  local completed="${output_root}/completed"
+  [[ -d "$completed" ]] || return 0
+  find "$completed" -mindepth 1 -maxdepth 1 -type d -name "*_seed${seed}"
+}
+
+checkpoint_dirs_named() {
+  local parent="$1" seed="$2"
+  [[ -d "$parent" ]] || return 0
+  find "$parent" -mindepth 1 -maxdepth 1 -type d -name "*_seed${seed}" | sort
+}
+
+running_dir() {
+  local output_root="$1" seed="$2"
+  local matches=()
+  local p
+  while IFS= read -r p; do
+    [[ -n "$p" ]] && matches+=("$p")
+  done < <(checkpoint_dirs_named "${output_root}/running" "$seed")
+  if ((${#matches[@]} == 0)); then
+    while IFS= read -r p; do
+      [[ -n "$p" ]] && matches+=("$p")
+    done < <(checkpoint_dirs_named "${output_root}/paused" "$seed")
+  fi
+  if ((${#matches[@]} == 1)); then
+    echo "${matches[0]}"
+    return 0
+  fi
+  if ((${#matches[@]} > 1)); then
+    echo "multiple live checkpoints for seed ${seed}: ${matches[*]}" >&2
+    return 2
+  fi
+  return 1
+}
+
+checkpoint_writes() {
+  local dir="$1"
+  python - "$dir/checkpoint.json" <<'PY'
+import json, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if not p.is_file():
+    print(0)
+    raise SystemExit
+progress = json.loads(p.read_text(encoding="utf-8"))["state"]["progress"]
+print(int(progress.get("completed_writes", progress.get("completed_rounds", 0))))
+PY
+}
+
+scored_stance_rows() {
+  local csv_path="$1"
+  python - "$csv_path" <<'PY'
+import csv, math, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+if not p.is_file():
+    print(0)
+    raise SystemExit
+n = 0
+with p.open(newline="", encoding="utf-8") as fh:
+    for row in csv.DictReader(fh):
+        if not str(row.get("statement") or "").strip():
+            break
+        try:
+            raw = float(row.get("mpnet_raw") or "nan")
+        except ValueError:
+            break
+        if not math.isfinite(raw) or not -1.0 <= raw <= 1.0:
+            break
+        n += 1
+print(n)
+PY
+}
+
+write_export_config() {
+  local path="$1" name="$2" lm="$3" le="$4" cm="$5" ce="$6"
+  mkdir -p "$(dirname "$path")"
+  python - "$path" "$name" "$lm" "$le" "$cm" "$ce" <<'PY'
+import json, sys
+from pathlib import Path
+path, name, lm, le, cm, ce = sys.argv[1], sys.argv[2], *map(int, sys.argv[3:])
+Path(path).write_text(
+    json.dumps(
+        {
+            "name": f"formal_f3_{name}",
+            "population": {
+                "liberal_moderate": lm,
+                "liberal_extreme": le,
+                "conservative_moderate": cm,
+                "conservative_extreme": ce,
+            },
+            "profile_generation": {
+                "backend": "template",
+                "cces_path": "data/ces25_complete.csv.gz",
+            },
+            "issues": ["government_assistance", "abortion_rights", "immigration"],
+        },
+        indent=2,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+PY
+}
+
+write_run_config() {
+  local path="$1" name="$2" seed="$3" lm="$4" le="$5" cm="$6" ce="$7"
+  local agents_file="$8" before_file="$9" output_root="${10}"
+  mkdir -p "$(dirname "$path")"
+  python - "$path" "$name" "$seed" "$lm" "$le" "$cm" "$ce" \
+    "$agents_file" "$before_file" "$output_root" "$ANCHOR_SHA256" <<'PY'
+import json, sys
+from pathlib import Path
+(
+    path, name, seed, lm, le, cm, ce,
+    agents_file, before_file, output_root, anchor,
+) = sys.argv[1:]
+seed, lm, le, cm, ce = map(int, (seed, lm, le, cm, ce))
+payload = {
+    "name": f"formal_f3_{name}",
+    "seed": seed,
+    "population": {
+        "liberal_moderate": lm,
+        "liberal_extreme": le,
+        "conservative_moderate": cm,
+        "conservative_extreme": ce,
+    },
+    "profile_generation": {
+        "backend": "template",
+        "seed": seed,
+        "cces_path": "data/ces25_complete.csv.gz",
+        "agents_file": agents_file,
+    },
+    "discussion_generation": {
+        "backend": "openrouter",
+        "temperature": 0.2,
+        "seed": seed,
+        "reasoning_effort": "none",
+        "limits": {
+            "post_target_tokens": 140,
+            "post_max_tokens": 180,
+            "reply_target_tokens": 90,
+            "reply_max_tokens": 120,
+            "reflection_target_tokens": 140,
+            "reflection_max_tokens": 180,
+        },
+    },
+    "stance_measurement": {
+        "backend": "mpnet",
+        "model": "sentence-transformers/all-mpnet-base-v2",
+        "anchor_file": "configs/ideological_anchors.json",
+        "anchor_sha256": anchor,
+        "device": "cuda",
+        "cache_dir": "models/sentence-transformers",
+        "revision": "e8c3b32edf5434bc2275fc9bab85f82640a19130",
+        "local_files_only": True,
+        "before_file": before_file,
+    },
+    "issues": ["government_assistance", "abortion_rights", "immigration"],
+    "rounds_per_issue": 2,
+    "replies_per_round": 8,
+    "max_posts": 3,
+    "total_writes": 216,
+    "parallelism": 12,
+    "reflection_threshold": 4,
+    "output_root": output_root,
+}
+Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+export_profiles() {
+  local cond_dir="$1" seed="$2" name="$3" lm="$4" le="$5" cm="$6" ce="$7"
+  local profile_path="${cond_dir}/formal_profiles/seed${seed}.json"
+  local export_cfg="${cond_dir}/configs/export.json"
+  local rc
+  write_export_config "$export_cfg" "$name" "$lm" "$le" "$cm" "$ce"
+  cmd_rc python scripts/export_profiles.py --config "$export_cfg" --seed "$seed" --output "$profile_path"
+  rc=$?
+  if ((rc != 0)) || [[ ! -f "$profile_path" ]]; then
+    append_failure "$name" "$seed" "profile" "exit=${rc}"
+    return 1
+  fi
+}
+
+generate_stances() {
+  local cond_dir="$1" seed="$2" name="$3" profile_path="$4"
+  local stance_json="${cond_dir}/formal_stances/seed${seed}.json"
+  local stance_csv="${cond_dir}/formal_stances/seed${seed}.csv"
+  local rc
+  cmd_rc python scripts/check_exported_stances.py \
+    --input "$profile_path" \
+    --backend openrouter \
+    --output "$stance_json" \
+    --output-csv "$stance_csv"
+  rc=$?
+  if ((rc != 0)) || [[ ! -f "$stance_csv" ]]; then
+    append_failure "$name" "$seed" "stance" "exit=${rc}"
+    return 1
+  fi
+}
+
+validate_stances() {
+  local cond_dir="$1" seed="$2" name="$3" stance_csv="$4"
+  local out_dir="${cond_dir}/formal_stances/seed${seed}_validation"
+  local rc
+  cmd_rc python scripts/validate_ideological_scores.py "$stance_csv" --output-dir "$out_dir"
+  rc=$?
+  if ((rc != 0)); then
+    append_failure "$name" "$seed" "validate" "exit=${rc}"
+  fi
+}
+
+run_experiment() {
+  local cond_dir="$1" seed="$2" name="$3" lm="$4" le="$5" cm="$6" ce="$7"
+  local resume_from="${8:-}"
+  local agents_file="${cond_dir}/formal_profiles/seed${seed}.json"
+  local before_file="${cond_dir}/formal_stances/seed${seed}.csv"
+  local output_root="${cond_dir}/formal_run"
+  local config_path="${cond_dir}/configs/seed${seed}.json"
+  local before after rc
+  before="$(completed_dirs "$output_root" "$seed" | sort)"
+  if [[ -n "$resume_from" ]]; then
+    cmd_rc env PYTHONPATH=src python -m agent_agora --resume "$resume_from"
+    rc=$?
+  else
+    write_run_config "$config_path" "$name" "$seed" "$lm" "$le" "$cm" "$ce" \
+      "$agents_file" "$before_file" "$output_root"
+    cmd_rc env PYTHONPATH=src python -m agent_agora --config "$config_path"
+    rc=$?
+  fi
+  if ((rc != 0)); then
+    append_failure "$name" "$seed" "experiment" "exit=${rc}"
+    return 1
+  fi
+  after="$(completed_dirs "$output_root" "$seed" | sort)"
+  if [[ "$after" == "$before" ]]; then
+    append_failure "$name" "$seed" "experiment" "no new completed archive (paused or crashed after exit 0)"
+    return 1
+  fi
+}
+
+run_seed() {
+  local lm="$1" le="$2" cm="$3" ce="$4" seed="$5"
+  local name cond_dir output_root profile_path stance_csv expected live writes scored
+  name="$(slug "$lm" "$le" "$cm" "$ce")"
+  cond_dir="${BATCH_ROOT}/${name}"
+  output_root="${cond_dir}/formal_run"
+  expected=$(( (lm + le + cm + ce) * N_ISSUES ))
+  profile_path="${cond_dir}/formal_profiles/seed${seed}.json"
+  stance_csv="${cond_dir}/formal_stances/seed${seed}.csv"
+
+  if [[ -n "$(completed_dirs "$output_root" "$seed")" ]]; then
+    echo "skip completed ${name} seed=${seed}" >&2
+    return 0
+  fi
+
+  live=""
+  if live="$(running_dir "$output_root" "$seed")"; then
+    writes="$(checkpoint_writes "$live")"
+    echo "== ${name} seed=${seed}  resume discussion ${writes}/216 from ${live} ==" >&2
+    if ((DRY_RUN)); then
+      return 0
+    fi
+    run_experiment "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" "$live" || return 0
+    return 0
+  elif (($? == 2)); then
+    append_failure "$name" "$seed" "experiment" "multiple running checkpoints"
+    return 0
+  fi
+
+  if ((RESUME_ONLY)); then
+    echo "skip not-started ${name} seed=${seed}" >&2
+    return 0
+  fi
+
+  scored="$(scored_stance_rows "$stance_csv")"
+  echo "== ${name} seed=${seed}  pretest ${scored}/${expected} ==" >&2
+  if ((DRY_RUN)); then
+    if [[ -f "$profile_path" ]]; then
+      echo "  would reuse profile ${profile_path}" >&2
+    else
+      echo "  would export profile" >&2
+    fi
+    if ((scored >= expected)); then
+      echo "  would reuse complete pretest ${stance_csv}" >&2
+    else
+      echo "  would resume pretest from ${scored}/${expected}" >&2
+    fi
+    echo "  would start discussion from 0/216" >&2
+    return 0
+  fi
+
+  mkdir -p "${cond_dir}/formal_profiles" "${cond_dir}/formal_stances" "${cond_dir}/configs"
+  if [[ -f "$profile_path" ]]; then
+    echo "reuse profile ${profile_path}" >&2
+  else
+    export_profiles "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" || return 0
+  fi
+  if ((scored >= expected)); then
+    echo "reuse stance ${stance_csv} (${scored}/${expected})" >&2
+  else
+    echo "resume stance ${scored}/${expected}" >&2
+    generate_stances "$cond_dir" "$seed" "$name" "$profile_path" || return 0
+  fi
+  validate_stances "$cond_dir" "$seed" "$name" "$stance_csv"
+  run_experiment "$cond_dir" "$seed" "$name" "$lm" "$le" "$cm" "$ce" || return 0
+}
+
+ensure_fail_log
+for row in "${COMPOSITIONS[@]}"; do
+  read -r lm le cm ce <<<"$row"
+  for seed in "${SEEDS[@]}"; do
+    run_seed "$lm" "$le" "$cm" "$ce" "$seed"
+  done
+done
+echo >&2
+if ((DRY_RUN)); then
+  echo "dry-run only. failures log: ${FAILED_LOG}" >&2
+else
+  echo "done. failures: ${FAILED_LOG}" >&2
+fi
