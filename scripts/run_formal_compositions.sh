@@ -15,7 +15,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
-SEEDS=(1000 1001 1002 1003 1004)
+SEEDS=(1000 1001 1002 1003 1004 1005 1006 1007)
 BATCH_ROOT=outputs/formal_f3_compositions
 FAILED_LOG="${BATCH_ROOT}/failed_runs.md"
 ANCHOR_SHA256=41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118

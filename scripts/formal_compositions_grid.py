@@ -25,7 +25,7 @@ BATCH_ROOT = PROJECT_ROOT / "outputs" / "formal_f3_compositions"
 DEFAULT_SOUND = Path(
     "/home/ym/Music/notification/short/universfield-new-notification-09-352705.mp3"
 )
-SEEDS = [1000, 1001, 1002, 1003, 1004]
+SEEDS = [1000, 1001, 1002, 1003, 1004, 1005, 1006, 1007]
 COMPOSITIONS = [
     (4, 4, 4, 4),
     (0, 0, 8, 8),
