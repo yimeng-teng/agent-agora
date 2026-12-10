@@ -1,5 +1,7 @@
 # Agent Agora
 
+**This is a research project for the course "ENG2001: English for Academic Purposes".**
+
 Python 3.10+. Working directory: `agent-agora/`.
 
 ## Install
