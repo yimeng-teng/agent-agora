@@ -232,11 +232,11 @@ class DiscussionEngine:
             actors = self.rng.sample(list(agents), k=n_threads * per)
             jobs = []
             for index, thread in enumerate(threads):
-                legal = _reply_actions(thread)
-                catalog = _catalog([thread], names)
                 start = index * per
                 for agent in actors[start : start + per]:
-                    jobs.append((agent, legal, catalog))
+                    job = _reply_job_for(agent, thread, threads, names)
+                    if job is not None:
+                        jobs.append(job)
             return jobs
         n = min(cap, parallelism, len(agents), n_threads)
         if n < 1:
@@ -245,7 +245,9 @@ class DiscussionEngine:
         ranked = sorted(threads, key=lambda thread: (len(thread.comments), thread.id))
         jobs = []
         for agent, thread in zip(actors, ranked, strict=False):
-            jobs.append((agent, _reply_actions(thread), _catalog([thread], names)))
+            job = _reply_job_for(agent, thread, threads, names)
+            if job is not None:
+                jobs.append(job)
         return jobs
 
     def _choose_jobs(
@@ -399,6 +401,8 @@ class DiscussionEngine:
         names: dict[str, str],
         topic: DiscussionTopic | None = None,
     ) -> None:
+        if parent.author_id == agent.id:
+            raise ValueError("agent cannot reply to their own comment")
         self._remember(agent, parent, "observed_comment", names)
         if write.pre_update_text is not None and write.pre_update_prior is not None:
             self._store_stance_update(
@@ -510,10 +514,28 @@ def last_root_author(threads: list[Thread], issue: str) -> str | None:
     return None
 
 
-def _reply_actions(thread: Thread) -> list[ForumAction]:
+def _reply_job_for(
+    agent: Agent,
+    preferred: Thread,
+    threads: Sequence[Thread],
+    names: dict[str, str],
+) -> tuple[Agent, list[ForumAction], list[dict[str, Any]]] | None:
+    ordered = [preferred]
+    for thread in threads:
+        if thread.id != preferred.id:
+            ordered.append(thread)
+    for thread in ordered:
+        legal = _reply_actions(thread, agent.id)
+        if legal:
+            return agent, legal, _catalog([thread], names)
+    return None
+
+
+def _reply_actions(thread: Thread, agent_id: str) -> list[ForumAction]:
     return [
         ForumAction("reply", comment.issue, comment.id)
         for comment in _all_comments([thread])
+        if comment.author_id != agent_id
     ]
 
 

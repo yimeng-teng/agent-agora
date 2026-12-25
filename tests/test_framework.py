@@ -343,6 +343,43 @@ class DiscussionEngineTests(unittest.TestCase):
         self.assertEqual(reflections[0].stance, 0.12)
         self.assertNotIn("[stance=", reflections[0].text)
 
+    def test_forum_replies_are_not_to_the_agent_own_comment(self):
+        class OwnFirstModel(DeterministicLanguageModel):
+            def choose_action(self, agent, legal_actions, catalog):
+                own_ids = {
+                    item["id"] for item in catalog if item.get("author_id") == agent.id
+                }
+                for action in legal_actions:
+                    if action.kind == "reply" and action.comment_id in own_ids:
+                        return action
+                return super().choose_action(agent, legal_actions, catalog)
+
+        agents = _population_factory(rng=random.Random(1)).create(
+            {"liberal_moderate": 2, "conservative_moderate": 2}, ["immigration"]
+        )
+        engine = DiscussionEngine(
+            OwnFirstModel(),
+            InMemoryMemoryService(),
+            random.Random(0),
+        )
+        threads, _ = engine.run_forum(
+            agents,
+            [get_topic("immigration")],
+            max_posts=2,
+            total_writes=10,
+            parallelism=2,
+        )
+        by_id = {}
+        for thread in threads:
+            by_id[thread.root.id] = thread.root
+            for comment in thread.comments:
+                by_id[comment.id] = comment
+        for comment in by_id.values():
+            if comment.parent_id is None:
+                continue
+            parent = by_id[comment.parent_id]
+            self.assertNotEqual(comment.author_id, parent.author_id)
+
 
 def _comment(
     comment_id: str,
@@ -763,6 +800,8 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("conservative_extreme", prompt)
         self.assertNotIn('"type": "reply"', prompt)
         self.assertIn('"type":"reply"', prompt)
+        self.assertNotIn("including your own posts", prompt)
+        self.assertIn("Do not reply to a comment you wrote", prompt)
 
     def test_combined_reply_prompt_asks_for_reply_and_note(self):
         prompt = build_reply_and_update_prompt(
