@@ -375,7 +375,7 @@ class OpenAICompatibleChatCompletion:
         model: str,
         base_url: str = "https://api.openai.com/v1",
         api_key_env: str = "OPENAI_API_KEY",
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         timeout_seconds: float = 60.0,
         max_tokens_field: str = "max_tokens",
         extra_headers: Mapping[str, str] | None = None,
@@ -626,7 +626,7 @@ def make_chat_completion(
                 "api_key_env", "OPENROUTER_API_KEY" if is_openrouter else "OPENAI_API_KEY"
             )
         ),
-        temperature=float(settings.get("temperature", 0.2)),
+        temperature=float(settings.get("temperature", 0.0)),
         timeout_seconds=float(settings.get("timeout_seconds", 60.0)),
         max_tokens_field=str(
             settings.get(

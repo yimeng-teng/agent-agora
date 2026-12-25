@@ -124,7 +124,7 @@ Discussion block (merge into config):
 ```json
 "discussion_generation": {
   "backend": "openrouter",
-  "temperature": 0.2,
+  "temperature": 0,
   "seed": 42,
   "limits": {
     "post_target_tokens": 140,

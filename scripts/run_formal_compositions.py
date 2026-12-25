@@ -110,7 +110,7 @@ def write_run_config(
         },
         "discussion_generation": {
             "backend": "openrouter",
-            "temperature": 0.2,
+            "temperature": 0,
             "seed": seed,
             "reasoning_effort": "none",
             "limits": {

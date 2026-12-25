@@ -39,7 +39,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--issues", nargs="+", default=list(TOPICS))
     parser.add_argument("--pairs-per-issue", type=int, default=10)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--temperature", type=float, default=0.2)
+    parser.add_argument("--temperature", type=float, default=0.0)
     parser.add_argument("--model", help="model id; defaults to OPENROUTER_MODEL")
     parser.add_argument(
         "--base-url",

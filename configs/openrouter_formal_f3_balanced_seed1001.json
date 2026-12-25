@@ -15,7 +15,7 @@
   },
   "discussion_generation": {
     "backend": "openrouter",
-    "temperature": 0.2,
+    "temperature": 0,
     "seed": 1001,
     "reasoning_effort": "none",
     "limits": {
