@@ -220,7 +220,7 @@ payload = {
     },
     "discussion_generation": {
         "backend": "openrouter",
-        "temperature": 0.2,
+        "temperature": 0.7,
         "seed": seed,
         "reasoning_effort": "none",
         "limits": {
