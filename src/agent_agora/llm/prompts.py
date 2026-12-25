@@ -82,7 +82,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice and lived experience. Keep work and household internally consistent. Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. Do not mention numeric ideology scores or a -1 to +1 scale. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment. Do not reply to a comment you wrote; you may reply to later comments in the same thread.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice and lived experience. Keep work and household internally consistent. Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. Do not mention numeric ideology scores or a -1 to +1 scale. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment. Do not reply to a comment you wrote; you may reply to later comments in the same thread. Do not reply twice to the same comment.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -302,8 +302,9 @@ def build_choice_prompt(
     can_reply = any(action.kind == "reply" for action in legal_actions)
     reply_line = (
         "To reply, return {\"type\":\"reply\",\"comment_id\":\"<id>\"} using an id "
-        "from Visible comments. Do not reply to a comment you wrote. You may reply "
-        "to someone else's comment even if an ancestor of it is yours. Do not invent ids."
+        "from Visible comments. Do not reply to a comment you wrote, and do not reply "
+        "twice to the same comment. You may reply to someone else's comment even if an "
+        "ancestor of it is yours. Do not invent ids."
         if can_reply
         else ""
     )

@@ -374,11 +374,15 @@ class DiscussionEngineTests(unittest.TestCase):
             by_id[thread.root.id] = thread.root
             for comment in thread.comments:
                 by_id[comment.id] = comment
+        children: dict[str, list[str]] = {}
         for comment in by_id.values():
             if comment.parent_id is None:
                 continue
             parent = by_id[comment.parent_id]
             self.assertNotEqual(comment.author_id, parent.author_id)
+            siblings = children.setdefault(comment.parent_id, [])
+            self.assertNotIn(comment.author_id, siblings)
+            siblings.append(comment.author_id)
 
 
 def _comment(
@@ -802,6 +806,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn('"type":"reply"', prompt)
         self.assertNotIn("including your own posts", prompt)
         self.assertIn("Do not reply to a comment you wrote", prompt)
+        self.assertIn("do not reply twice to the same comment", prompt)
 
     def test_combined_reply_prompt_asks_for_reply_and_note(self):
         prompt = build_reply_and_update_prompt(

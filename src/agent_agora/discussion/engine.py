@@ -403,6 +403,11 @@ class DiscussionEngine:
     ) -> None:
         if parent.author_id == agent.id:
             raise ValueError("agent cannot reply to their own comment")
+        if any(
+            comment.parent_id == parent.id and comment.author_id == agent.id
+            for comment in thread.comments
+        ):
+            raise ValueError("agent already replied to this comment")
         self._remember(agent, parent, "observed_comment", names)
         if write.pre_update_text is not None and write.pre_update_prior is not None:
             self._store_stance_update(
@@ -532,10 +537,15 @@ def _reply_job_for(
 
 
 def _reply_actions(thread: Thread, agent_id: str) -> list[ForumAction]:
+    replied = {
+        comment.parent_id
+        for comment in thread.comments
+        if comment.author_id == agent_id and comment.parent_id
+    }
     return [
         ForumAction("reply", comment.issue, comment.id)
         for comment in _all_comments([thread])
-        if comment.author_id != agent_id
+        if comment.author_id != agent_id and comment.id not in replied
     ]
 
 
