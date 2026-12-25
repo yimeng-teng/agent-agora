@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Small OpenRouter + MPNet run to check discussion stance statements.
-# 4 agents (one per group), immigration only, 1 post + 12 replies.
+# 8 agents (two per group), immigration only, 1 post + 25 replies.
 #
 #   bash scripts/run_smoke_stance_statement.sh
 #   bash scripts/run_smoke_stance_statement.sh --check-only

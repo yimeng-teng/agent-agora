@@ -2,10 +2,10 @@
   "name": "smoke_stance_statement",
   "seed": 42,
   "population": {
-    "liberal_moderate": 1,
-    "liberal_extreme": 1,
-    "conservative_moderate": 1,
-    "conservative_extreme": 1
+    "liberal_moderate": 2,
+    "liberal_extreme": 2,
+    "conservative_moderate": 2,
+    "conservative_extreme": 2
   },
   "profile_generation": {
     "backend": "template",
@@ -40,10 +40,10 @@
     "immigration"
   ],
   "rounds_per_issue": 1,
-  "replies_per_round": 4,
+  "replies_per_round": 8,
   "max_posts": 1,
-  "total_writes": 13,
-  "parallelism": 4,
+  "total_writes": 26,
+  "parallelism": 8,
   "reflection_threshold": 4,
   "output_root": "outputs/smoke_stance_statement"
 }
