@@ -49,6 +49,7 @@ from agent_agora.llm import (
     build_stance_prompt,
     parse_reply_and_note,
     parse_stance_tag,
+    strip_stance_tags,
     complete_with_retries,
     make_discussion_model,
 )
@@ -304,9 +305,8 @@ class DiscussionEngineTests(unittest.TestCase):
             def write_reply_and_update(
                 self, agent, topic, prior, post_text, memories, parent_author=""
             ):
-                updated = max(-1.0, min(1.0, prior + 0.1))
                 self.calls.append((agent.id, round(prior, 6), post_text))
-                note = f"I shifted. [stance={updated:.6f}]"
+                note = "I now think admissions should stay about where they are. [stance=0.9]"
                 reply = super().write_reply(
                     agent, topic, post_text, memories, parent_author=parent_author
                 )
@@ -320,12 +320,19 @@ class DiscussionEngineTests(unittest.TestCase):
             model,
             InMemoryMemoryService(),
             _AlwaysFirstRng(),
+            score_statement=lambda text, issue: 0.12,
         )
         engine.run_issue(
             agents, get_topic("immigration"), rounds=1, replies_per_round=1
         )
         self.assertEqual(len(model.calls), 1)
         self.assertIn("Issue: immigration", model.calls[0][2])
+        replier = next(agent for agent in agents if agent.id == model.calls[0][0])
+        self.assertEqual(
+            replier.stance_statements["immigration"],
+            "I now think admissions should stay about where they are.",
+        )
+        self.assertEqual(replier.stances["immigration"], 0.12)
         reflections = [
             record
             for agent in agents
@@ -333,7 +340,8 @@ class DiscussionEngineTests(unittest.TestCase):
             if record.kind == "reflection"
         ]
         self.assertEqual(len(reflections), 1)
-        self.assertNotEqual(reflections[0].stance, reflections[0].metadata["prior"])
+        self.assertEqual(reflections[0].stance, 0.12)
+        self.assertNotIn("[stance=", reflections[0].text)
 
 
 def _comment(
@@ -663,6 +671,9 @@ class DiscussionPromptTests(unittest.TestCase):
             {"liberal_moderate": 2}, ["immigration"]
         )[0]
         self.topic = get_topic("immigration")
+        self.agent.stance_statements[self.topic.slug] = (
+            "We should admit more legal immigrants, with some limits on volume."
+        )
 
     def test_system_prompt_states_all_hard_output_limits(self):
         prompt = build_discussion_system_prompt()
@@ -702,7 +713,10 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn(self.topic.discussion_prompt, reply_prompt)
         self.assertIn("Current view on this issue:", post_prompt)
         self.assertIn("Current view on this issue:", reply_prompt)
-        self.assertIn(self.topic.liberal_anchor, post_prompt)
+        self.assertIn(self.agent.stance_statements[self.topic.slug], post_prompt)
+        self.assertIn(self.agent.stance_statements[self.topic.slug], reply_prompt)
+        self.assertNotIn(self.topic.liberal_anchor, post_prompt)
+        self.assertNotIn("[stance=", post_prompt)
         self.assertNotIn("Assigned stance:", post_prompt)
         self.assertNotIn("Assigned stance:", reply_prompt)
         self.assertNotIn("Direction:", post_prompt)
@@ -762,6 +776,9 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("<<<NOTE>>>", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
         self.assertIn("Current view on this issue:", prompt)
+        self.assertIn(self.agent.stance_statements[self.topic.slug], prompt)
+        self.assertNotIn("[stance=X]", prompt)
+        self.assertNotIn("(-1 liberal, +1 conservative)", prompt)
         self.assertNotIn("Assigned stance:", prompt)
         self.assertNotIn("Political outlook:", prompt)
         self.assertNotIn("Direction:", prompt)
@@ -808,6 +825,8 @@ class DiscussionPromptTests(unittest.TestCase):
         )
         self.assertIn("Forum threads you participated in:", prompt)
         self.assertIn("[09:00] Alice: hello", prompt)
+        self.assertIn("Current view on this issue:", prompt)
+        self.assertIn(self.agent.stance_statements[self.topic.slug], prompt)
         self.assertIn("Answer from the policy view this person holds now", prompt)
         self.assertIn("State only the policy view", prompt)
         self.assertIn("Do not illustrate with personal stories", prompt)
@@ -827,9 +846,11 @@ class DiscussionPromptTests(unittest.TestCase):
             -0.42,
             "Issue: immigration  thread=t1\n[09:00] Dana: admit fewer immigrants.",
         )
-        self.assertIn("[stance=X]", prompt)
+        self.assertNotIn("[stance=X]", prompt)
+        self.assertNotIn("(-1 liberal", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
         self.assertIn("Current view on this issue:", prompt)
+        self.assertIn(self.agent.stance_statements[self.topic.slug], prompt)
         self.assertNotIn("Assigned stance calibration:", prompt)
         self.assertNotIn("Political outlook:", prompt)
         self.assertNotIn("Direction:", prompt)
@@ -839,6 +860,10 @@ class DiscussionPromptTests(unittest.TestCase):
     def test_parse_stance_tag(self):
         self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)
         self.assertIsNone(parse_stance_tag("no tag"))
+        self.assertEqual(
+            strip_stance_tags("I still want fewer admissions.\n[stance=0.4]"),
+            "I still want fewer admissions.",
+        )
 
     def test_stance_prompt_calibrates_extreme_group_to_issue_anchor(self):
         self.agent.group = PoliticalGroup.CONSERVATIVE_EXTREME
@@ -949,7 +974,8 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             self.agent, self.topic, -0.35, "Dana: admit fewer.", []
         )
         self.assertEqual(reply, "The border is already too loose.")
-        self.assertIn("[stance=0.4]", note)
+        self.assertEqual(note, "I still want fewer admissions.")
+        self.assertNotIn("[stance=", note)
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(
             self.calls[0]["max_tokens"],
@@ -971,7 +997,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
                 )
             if "Shorten the forum reply" in user:
                 return "Capacity is the limit."
-            if "Write a private first-person note" in user:
+            if "updated private policy view" in user:
                 return "I still want fewer admissions.\n[stance=0.35]"
             return "unused"
 
@@ -986,11 +1012,12 @@ class PromptedDiscussionModelTests(unittest.TestCase):
             [],
         )
         self.assertEqual(reply, "Capacity is the limit.")
-        self.assertIn("[stance=0.35]", note)
+        self.assertEqual(note, "I still want fewer admissions.")
+        self.assertNotIn("[stance=", note)
         self.assertIn("Dana: admit fewer immigrants.", calls[0])
         self.assertTrue(any("Shorten the forum reply" in user for user in calls[1:]))
         self.assertTrue(
-            any("Write a private first-person note" in user for user in calls[1:])
+            any("updated private policy view" in user for user in calls[1:])
         )
         for later in calls[1:]:
             self.assertNotIn("Dana: admit fewer immigrants.", later)
@@ -1548,8 +1575,9 @@ class RunnerTests(unittest.TestCase):
         billed = result["billing"]["summary"]["request_count"]
         self.assertEqual(complete.call_count, billed)
         self.assertGreater(result["summary"]["reflection_count"], 0)
-        self.assertEqual(len(scorer.batches), 2)
-        self.assertTrue(all(len(batch) == 12 for batch in scorer.batches))
+        full_batches = [batch for batch in scorer.batches if len(batch) == 12]
+        self.assertEqual(len(full_batches), 2)
+        self.assertGreater(len(scorer.batches), 2)
         self.assertEqual(result["experiment"]["scorer"], "mpnet_cosine:test")
         self.assertTrue(
             all(row["before"] == 0.25 and row["after"] == 0.25 for row in result["measurements"])

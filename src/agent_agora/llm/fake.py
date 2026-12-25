@@ -66,10 +66,7 @@ class DeterministicLanguageModel:
         prior: float,
         post_text: str,
     ) -> str:
-        return (
-            f"I weighed the post on {topic.label.lower()}. "
-            f"[stance={prior:.6f}]"
-        )
+        return f"I weighed the post on {topic.label.lower()} and kept my view."
 
     def answer_stance_question(
         self, agent: Agent, topic: DiscussionTopic, forum_text: str = ""

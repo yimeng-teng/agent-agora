@@ -34,6 +34,7 @@ from .prompts import (
     build_stance_prompt,
     parse_forum_action,
     parse_reply_and_note,
+    strip_stance_tags,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -186,7 +187,7 @@ class PromptedDiscussionModel:
             raise RuntimeError("discussion model returned an empty reply")
         if not note:
             note = self._note_from_reply(agent, reply)
-        return reply, note
+        return reply, strip_stance_tags(note)
 
     def _finish_truncated_reply_and_note(
         self, agent: Agent, truncated: str
@@ -201,7 +202,7 @@ class PromptedDiscussionModel:
             note = self._shorten(agent, "reflection", note)
         else:
             note = self._note_from_reply(agent, reply)
-        return reply, note
+        return reply, strip_stance_tags(note)
 
     def _shorten(self, agent: Agent, kind: str, text: str) -> str:
         return self._complete(
@@ -211,10 +212,12 @@ class PromptedDiscussionModel:
         )
 
     def _note_from_reply(self, agent: Agent, reply: str) -> str:
-        return self._complete(
-            "reflection",
-            lambda limits: build_note_from_reply_prompt(reply, limits),
-            agent=agent,
+        return strip_stance_tags(
+            self._complete(
+                "reflection",
+                lambda limits: build_note_from_reply_prompt(reply, limits),
+                agent=agent,
+            )
         )
 
     def _record_response(

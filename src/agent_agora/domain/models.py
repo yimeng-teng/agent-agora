@@ -39,6 +39,7 @@ class Agent:
     group: PoliticalGroup
     profile: dict[str, Any]
     stances: dict[str, float]
+    stance_statements: dict[str, str] = field(default_factory=dict)
 
     @property
     def display_name(self) -> str:

@@ -82,7 +82,7 @@ def build_discussion_system_prompt(
 ) -> str:
     """Build the common agent prompt without relying on downstream truncation."""
 
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice and lived experience. Keep work and household internally consistent. Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice and lived experience. Keep work and household internally consistent. Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. Do not mention numeric ideology scores or a -1 to +1 scale. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -152,18 +152,17 @@ def build_reply_and_update_prompt(
 ) -> str:
     parent_name = parent_author or "the parent commenter"
     own_name = agent.display_name
-    return f"""Read this person's current view on the issue and the posts, then write a public reply and a private stance note.
+    return f"""Read this person's current view on the issue and the posts, then write a public reply and an updated private stance statement.
 
 Use this exact layout:
 <<<REPLY>>>
 <forum reply>
 <<<NOTE>>>
-<private first-person note>
-[stance=X]
+<updated first-person policy view>
 
-The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. The NOTE is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag codes the view just expressed; this person does not know it.
+The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. The NOTE is this person's updated private policy view on the issue, in the first person. It is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. State the view itself; do not narrate a scoring process.
 
-Do not mention, guess, or refer to a numeric ideology score, or to liberal/conservative or moderate/extreme labels, in the reply or the note. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
+Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, or liberal/conservative or moderate/extreme labels. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
 
 Current view on this issue:
 {_issue_view(agent, topic)}
@@ -202,7 +201,7 @@ def build_note_from_reply_prompt(
     reply_text: str,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write a private first-person note on the view expressed in the forum reply below. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). Return only the note and the tag.
+    return f"""Write this person's updated private policy view on the issue, in the first person, based on the forum reply below. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. Return only the statement. Do not mention a numeric score or a -1 to +1 scale.
 
 Reply:
 {reply_text.strip()}"""
@@ -247,7 +246,7 @@ Forum threads you participated in:
             "Do not reuse an experimental group label or an assigned policy slogan. "
             "State the view this person holds now."
         )
-        stance_block = ""
+        stance_block = f"Current view on this issue:\n{_issue_view(agent, topic)}\n\n"
         include_outlook = False
     else:
         calibration = _position_calibration(agent, topic, detailed=True)
@@ -330,6 +329,11 @@ def parse_stance_tag(text: str) -> float | None:
     return max(-1.0, min(1.0, float(match.group(1))))
 
 
+def strip_stance_tags(text: str) -> str:
+    cleaned = _STANCE_TAG.sub("", text or "")
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def build_stance_update_prompt(
     agent: Agent,
     topic: DiscussionTopic,
@@ -337,13 +341,11 @@ def build_stance_update_prompt(
     post_text: str,
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write a private first-person note on how this person now sees the issue after reading the post below. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
+    return f"""Write this person's updated private policy view on the issue after reading the post below, in the first person. This is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens.
 
 Use only the Profile, this person's current view on the issue, and the post. Do not invent comments that are not printed. Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, liberal/conservative or moderate/extreme labels, or any measurement of this experiment. People in ordinary life do not know such a score.
 
-After the note, on its own line, add exactly one tag [stance=X] with X in [-1, 1] (-1 liberal, +1 conservative). That tag is only a coding of the view just expressed, for the research log. It is not something this person knows or should talk about.
-
-Return only the note and the tag.
+Return only the updated view.
 
 Current view on this issue:
 {_issue_view(agent, topic)}
@@ -419,13 +421,9 @@ def _stance_score(agent: Agent, issue: str) -> float:
 
 
 def _issue_view(agent: Agent, topic: DiscussionTopic) -> str:
-    """Issue-specific policy sentence from the current numeric stance, without group labels."""
-    score = _stance_score(agent, topic.slug)
-    if score == 0:
-        liberal = agent.group.value.startswith("liberal")
-    else:
-        liberal = score < 0
-    return topic.liberal_anchor if liberal else topic.conservative_anchor
+    """The person's own latest stance statement, never a numeric score."""
+    text = str(agent.stance_statements.get(topic.slug) or "").strip()
+    return text or "This person has not yet stated a view on this issue."
 
 
 def _position_calibration(

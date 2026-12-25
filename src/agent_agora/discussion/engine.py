@@ -15,7 +15,7 @@ from ..domain import (
     Thread,
     get_topic,
 )
-from ..llm import LanguageModel, parse_stance_tag
+from ..llm import LanguageModel, strip_stance_tags
 from ..memory import MemoryService
 from .view import format_comment_path, public_author
 
@@ -33,6 +33,7 @@ class DiscussionEngine:
     memory: MemoryService
     rng: random.Random
     on_event: Callable[[str, dict[str, Any]], None] | None = None
+    score_statement: Callable[[str, str], float] | None = None
 
     def run_forum(
         self,
@@ -380,10 +381,10 @@ class DiscussionEngine:
         reply, note = self.model.write_reply_and_update(
             agent, topic, prior, post_so_far, memories, parent_author=parent_author
         )
-        parsed = parse_stance_tag(note)
-        agent.stances[topic.slug] = prior if parsed is None else parsed
         return GeneratedWrite(
-            reply, pre_update_text=note, pre_update_prior=prior
+            reply,
+            pre_update_text=strip_stance_tags(note),
+            pre_update_prior=prior,
         )
 
     def _commit_reply(
@@ -446,6 +447,13 @@ class DiscussionEngine:
         text: str,
         prior: float,
     ) -> None:
+        text = strip_stance_tags(text)
+        if text:
+            agent.stance_statements[topic.slug] = text
+            if self.score_statement is not None:
+                agent.stances[topic.slug] = float(
+                    self.score_statement(text, topic.slug)
+                )
         updated = agent.stance_for(topic.slug)
         self.memory.add(
             MemoryRecord(

@@ -26,6 +26,7 @@ from .prompts import (
     parse_forum_action,
     parse_reply_and_note,
     parse_stance_tag,
+    strip_stance_tags,
 )
 
 __all__ = [
@@ -54,5 +55,6 @@ __all__ = [
     "build_stance_prompt",
     "parse_reply_and_note",
     "parse_stance_tag",
+    "strip_stance_tags",
 ]
 

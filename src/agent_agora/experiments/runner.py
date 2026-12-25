@@ -12,7 +12,7 @@ from typing import Any, Callable
 
 from ..discussion import DiscussionEngine, format_participation_view
 from ..domain import Agent, Comment, DiscussionTopic, PoliticalGroup, Thread, get_topics
-from ..llm import DeterministicLanguageModel, make_discussion_model
+from ..llm import DeterministicLanguageModel, make_discussion_model, strip_stance_tags
 from ..measurement import classify_outcome, make_stance_scorer, measure_agent_stances
 from ..measurement.checkpoint import flatten_csv_text
 from ..memory import InMemoryMemoryService
@@ -288,7 +288,15 @@ class ExperimentRunner:
             )
 
         engine = DiscussionEngine(
-            model, memory, rng, on_event=on_discussion_event
+            model,
+            memory,
+            rng,
+            on_event=on_discussion_event,
+            score_statement=(
+                (lambda text, issue: _embed_statement(scorer, text, issue))
+                if hasattr(scorer, "score_many_records")
+                else None
+            ),
         )
         _, paused = engine.run_forum(
             agents,
@@ -492,6 +500,7 @@ class ExperimentRunner:
                     "group": agent.group.value,
                     "profile": agent.profile,
                     "stances": agent.stances,
+                    "stance_statements": agent.stance_statements,
                 }
                 for agent in agents
             ],
@@ -636,6 +645,9 @@ def _apply_pretest_stances(
     for agent in agents:
         for issue, row in before.get(agent.id, {}).items():
             agent.stances[issue] = float(row["score"])
+            statement = strip_stance_tags(str(row.get("statement") or ""))
+            if statement:
+                agent.stance_statements[issue] = statement
 
 
 def _load_before_measurements(
@@ -730,13 +742,23 @@ def _billing_report(model: Any) -> dict[str, Any]:
     }
 
 
+def _embed_statement(scorer: Any, text: str, issue: str) -> float:
+    if hasattr(scorer, "score_many_records"):
+        return float(scorer.score_many_records([(text, issue)])[0]["score"])
+    return float(scorer.score(text, issue))
+
+
 def _agent_from_dict(item: dict[str, Any]) -> Agent:
+    statements = item.get("stance_statements") or {}
     return Agent(
         id=item["id"],
         username=item["username"],
         group=PoliticalGroup(item["group"]),
         profile=dict(item["profile"]),
         stances={issue: float(score) for issue, score in item["stances"].items()},
+        stance_statements={
+            str(issue): str(text) for issue, text in statements.items()
+        },
     )
 
 
