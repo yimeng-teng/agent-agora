@@ -297,11 +297,7 @@ class PromptedDiscussionModel:
         api_max = getattr(self.limits, f"{request_kind}_max_tokens")
         base_seed = _agent_generation_seed(agent, self.seed)
         for attempt in range(self.token_limit_retries + 1):
-            system_prompt = (
-                build_choice_system_prompt()
-                if request_kind == "choice"
-                else build_discussion_system_prompt(limits)
-            )
+            system_prompt = _system_prompt_for(request_kind, limits)
             user_prompt = build_user(limits)
             seed = (
                 _stable_seed(base_seed, request_kind, user_prompt) + attempt
@@ -666,6 +662,14 @@ def make_discussion_model(
         model_name=f"{backend}:{completion.model}",
         token_limit_retries=int(settings.get("token_limit_retries", 5)),
         retry_backoff_seconds=float(settings.get("retry_backoff_seconds", 1.0)),
+    )
+
+
+def _system_prompt_for(request_kind: str, limits: GenerationLimits) -> str:
+    if request_kind == "choice":
+        return build_choice_system_prompt()
+    return build_discussion_system_prompt(
+        limits, forum=request_kind in {"post", "reply"}
     )
 
 

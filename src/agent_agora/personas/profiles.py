@@ -19,7 +19,7 @@ from .names import UniqueNameAssigner
 AGREEABLENESS = ("warm and conciliatory", "polite but firm", "blunt")
 EXPRESSIVENESS = (
     "short assertions",
-    "states a reason from their own situation",
+    "gives a brief explanation",
     "talks around the point before landing",
 )
 CERTAINTY = ("often hedges", "states a view then allows doubt", "very sure")

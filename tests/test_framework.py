@@ -112,6 +112,9 @@ class PopulationTests(unittest.TestCase):
         self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
         personalities = {agent.profile["personality"] for agent in agents}
         self.assertGreaterEqual(len(personalities), 2)
+        self.assertTrue(
+            all("own situation" not in agent.profile["expressiveness"] for agent in agents)
+        )
 
     def test_each_agent_gets_a_unique_generation_seed_by_id(self):
         agents = _population_factory(
@@ -729,6 +732,14 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("controlled social-science research", prompt)
         self.assertIn("not as an AI assistant", prompt)
         self.assertIn("Keep work and household internally consistent", prompt)
+        self.assertIn("only if it could reasonably bear on this issue", prompt)
+        self.assertIn("as long as they do not contradict it", prompt)
+        self.assertIn("If nothing relevant applies, skip the story", prompt)
+        self.assertNotIn("For a stance answer or a private stance note", prompt)
+        self.assertNotIn("lived experience", prompt)
+        stance_system = build_discussion_system_prompt(forum=False)
+        self.assertIn("For a stance answer or a private stance note", stance_system)
+        self.assertNotIn("only if it could reasonably bear on this issue", stance_system)
         self.assertNotIn("Outlook internally consistent", prompt)
         self.assertNotIn("Do not automatically soften a position", prompt)
         self.assertNotIn("I believe", prompt)
@@ -748,6 +759,9 @@ class DiscussionPromptTests(unittest.TestCase):
             reply_prompt,
         )
         self.assertIn("Voice:", post_prompt)
+        self.assertIn("only if it could reasonably bear on this issue", post_prompt)
+        self.assertIn("only if it could reasonably bear on this issue", reply_prompt)
+        self.assertNotIn("speaking from this person's own work, place, and household", post_prompt)
         self.assertIn(f"Issue: {self.topic.label}", post_prompt)
         self.assertIn(f"Issue: {self.topic.label}", reply_prompt)
         self.assertNotIn(self.topic.discussion_prompt, post_prompt)
@@ -819,6 +833,8 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("<<<REPLY>>>", prompt)
         self.assertIn("<<<NOTE>>>", prompt)
         self.assertIn("Dana: admit fewer immigrants.", prompt)
+        self.assertIn("only if it could reasonably bear on this issue", prompt)
+        self.assertIn("Do not illustrate the NOTE with personal stories", prompt)
         self.assertIn("Current view on this issue:", prompt)
         self.assertIn(self.agent.stance_statements[self.topic.slug], prompt)
         self.assertNotIn("[stance=X]", prompt)
@@ -857,6 +873,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Do not default to the center", prompt)
         self.assertIn("State only the policy view", prompt)
         self.assertIn("Do not illustrate with personal stories", prompt)
+        self.assertNotIn("only if it could reasonably bear on this issue", prompt)
         self.assertNotIn("Speak from this person's own circumstances in the Profile", prompt)
         self.assertNotIn("maybe I'm wrong", prompt)
         self.assertNotIn("Forum threads you participated in:", prompt)
@@ -874,6 +891,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("Answer from the policy view this person holds now", prompt)
         self.assertIn("State only the policy view", prompt)
         self.assertIn("Do not illustrate with personal stories", prompt)
+        self.assertNotIn("only if it could reasonably bear on this issue", prompt)
         self.assertNotIn("Answer from this person's circumstances", prompt)
         self.assertNotIn("Assigned stance:", prompt)
         self.assertNotIn("Assigned stance calibration:", prompt)
@@ -900,6 +918,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertNotIn("Direction:", prompt)
         self.assertNotIn("-0.420", prompt)
         self.assertNotIn("Current stance score", prompt)
+        self.assertNotIn("only if it could reasonably bear on this issue", prompt)
 
     def test_parse_stance_tag(self):
         self.assertEqual(parse_stance_tag("ok [stance=-0.25]"), -0.25)
@@ -978,6 +997,7 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         self.assertEqual(text, "A complete model-generated contribution.")
         call = self.calls[0]
         self.assertIn("at most 140 tokens for a new post", call["system"])
+        self.assertIn("only if it could reasonably bear on this issue", call["system"])
         self.assertIn("never exceed 180 tokens", call["user"])
         self.assertIn(f"Issue: {self.topic.label}", call["user"])
         self.assertNotIn(self.topic.discussion_prompt, call["user"])
@@ -1072,6 +1092,9 @@ class PromptedDiscussionModelTests(unittest.TestCase):
         call = self.calls[0]
         self.assertIn(self.topic.stance_question, call["user"])
         self.assertIn("without a numeric score", call["user"])
+        self.assertIn("Do not illustrate with personal stories", call["user"])
+        self.assertIn("For a stance answer or a private stance note", call["system"])
+        self.assertNotIn("only if it could reasonably bear on this issue", call["system"])
         self.assertNotIn("Current stance", call["user"])
         self.assertEqual(call["max_tokens"], 140)
 
