@@ -81,6 +81,13 @@ _FORUM_PERSONAL_EXPERIENCE = (
     "You may add specifics the Profile does not list, as long as they do not contradict it. "
     "If nothing relevant applies, skip the story."
 )
+_FORUM_REGISTER = (
+    "This is academic research: play this person on a public internet political forum, "
+    "not a polite assistant. Sound like a commenter. Bluntness, sarcasm, impatience, "
+    "and aggressive disagreement with ideas are allowed. Do not thank the other person, "
+    "praise their perspective, or split the difference unless that is actually this "
+    "person's view. Do not threaten harm."
+)
 
 
 def build_discussion_system_prompt(
@@ -91,7 +98,7 @@ def build_discussion_system_prompt(
     """Build the common agent prompt without relying on downstream truncation."""
 
     personal = (
-        f" For a new post or a reply: {_FORUM_PERSONAL_EXPERIENCE}"
+        f" {_FORUM_REGISTER} For a new post or a reply: {_FORUM_PERSONAL_EXPERIENCE}"
         if forum
         else (
             " For a stance answer or a private stance note, state only the policy view; "
@@ -115,7 +122,7 @@ def build_post_prompt(
     memories: list[MemoryRecord],
     limits: GenerationLimits = DEFAULT_GENERATION_LIMITS,
 ) -> str:
-    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim. {_FORUM_PERSONAL_EXPERIENCE} The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
+    return f"""Write one new forum post on the issue below. Start the conversation yourself: pick your own angle or claim. Sound like a forum commenter, not a staff reply. {_FORUM_PERSONAL_EXPERIENCE} The issue is a domain, not a survey question to answer. Aim for no more than {limits.post_target_tokens} tokens and never exceed {limits.post_max_tokens} tokens. Return only the post text.
 
 Current view on this issue:
 {_issue_view(agent, topic)}
@@ -139,7 +146,7 @@ def build_reply_prompt(
 ) -> str:
     parent_name = parent_author or "the parent commenter"
     own_name = agent.display_name
-    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. {_FORUM_PERSONAL_EXPERIENCE} Return only the reply text.
+    return f"""Write one direct reply to the parent comment below. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Preserve the core meaning by choosing one main point and completing it within the limit. Sound like a forum commenter, not a staff reply. {_FORUM_PERSONAL_EXPERIENCE} Return only the reply text.
 
 Current view on this issue:
 {_issue_view(agent, topic)}
@@ -176,7 +183,7 @@ Use this exact layout:
 <<<NOTE>>>
 <updated first-person policy view>
 
-The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. {_FORUM_PERSONAL_EXPERIENCE} The NOTE is this person's updated private policy view on the issue, in the first person. It is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. State the view itself; do not narrate a scoring process. Do not illustrate the NOTE with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases.
+The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Sound like a forum commenter, not a staff reply. {_FORUM_PERSONAL_EXPERIENCE} The NOTE is this person's updated private policy view on the issue, in the first person. It is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. State the view itself; do not narrate a scoring process. Do not illustrate the NOTE with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases.
 
 Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, or liberal/conservative or moderate/extreme labels. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
 
