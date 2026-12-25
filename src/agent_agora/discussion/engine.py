@@ -49,9 +49,11 @@ class DiscussionEngine:
     ) -> tuple[list[Thread], bool]:
         """Open up to max_posts threads, then discuss them in parallel.
 
-        Each batch assigns disjoint agents to threads. An agent only sees the
-        thread they were assigned; they never see other threads. Reply counts
-        per agent and per thread need not be equal.
+        Each batch assigns disjoint agents to threads, split as evenly as
+        possible (remainders go to random threads). An agent only sees the
+        thread they were assigned; they never see other threads. If that
+        thread has no legal reply, they fall back to another thread. Reply
+        counts per agent and per thread need not be equal.
         """
         if max_posts < 1 or total_writes < 1 or parallelism < 1:
             raise ValueError("max_posts, total_writes, and parallelism must be positive")
@@ -225,29 +227,23 @@ class DiscussionEngine:
         names: dict[str, str],
     ) -> list[tuple[Agent, list[ForumAction], list[dict[str, Any]]]]:
         n_threads = len(threads)
-        if n_threads < 1:
+        n = min(cap, parallelism, len(agents))
+        if n_threads < 1 or n < 1:
             return []
-        per = min(parallelism // n_threads, len(agents) // n_threads, cap // n_threads)
-        if per >= 1:
-            actors = self.rng.sample(list(agents), k=n_threads * per)
-            jobs = []
-            for index, thread in enumerate(threads):
-                start = index * per
-                for agent in actors[start : start + per]:
-                    job = _reply_job_for(agent, thread, threads, names)
-                    if job is not None:
-                        jobs.append(job)
-            return jobs
-        n = min(cap, parallelism, len(agents), n_threads)
-        if n < 1:
-            return []
+        base, extra = divmod(n, n_threads)
+        counts = [base] * n_threads
+        if extra:
+            for index in self.rng.sample(range(n_threads), extra):
+                counts[index] += 1
         actors = self.rng.sample(list(agents), k=n)
-        ranked = sorted(threads, key=lambda thread: (len(thread.comments), thread.id))
         jobs = []
-        for agent, thread in zip(actors, ranked, strict=False):
-            job = _reply_job_for(agent, thread, threads, names)
-            if job is not None:
-                jobs.append(job)
+        start = 0
+        for thread, count in zip(threads, counts, strict=True):
+            for agent in actors[start : start + count]:
+                job = _reply_job_for(agent, thread, threads, names)
+                if job is not None:
+                    jobs.append(job)
+            start += count
         return jobs
 
     def _choose_jobs(
