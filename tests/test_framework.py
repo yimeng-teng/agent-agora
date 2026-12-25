@@ -100,9 +100,6 @@ class PopulationTests(unittest.TestCase):
                     "urbanicity",
                     "occupation",
                     "household",
-                    "agreeableness",
-                    "expressiveness",
-                    "certainty",
                     "political_group",
                 }
                 <= set(agent.profile)
@@ -110,11 +107,10 @@ class PopulationTests(unittest.TestCase):
             )
         )
         self.assertTrue(all(agent.profile["occupation"] != "not specified" for agent in agents))
-        personalities = {agent.profile["personality"] for agent in agents}
-        self.assertGreaterEqual(len(personalities), 2)
-        self.assertTrue(
-            all("own situation" not in agent.profile["expressiveness"] for agent in agents)
-        )
+        self.assertTrue(all("personality" not in agent.profile for agent in agents))
+        self.assertTrue(all("agreeableness" not in agent.profile for agent in agents))
+        self.assertTrue(all("expressiveness" not in agent.profile for agent in agents))
+        self.assertTrue(all("certainty" not in agent.profile for agent in agents))
 
     def test_each_agent_gets_a_unique_generation_seed_by_id(self):
         agents = _population_factory(
@@ -758,7 +754,7 @@ class DiscussionPromptTests(unittest.TestCase):
             f"never exceed {DEFAULT_GENERATION_LIMITS.reply_max_tokens} tokens",
             reply_prompt,
         )
-        self.assertIn("Voice:", post_prompt)
+        self.assertNotIn("Voice:", post_prompt)
         self.assertIn("only if it could reasonably bear on this issue", post_prompt)
         self.assertIn("only if it could reasonably bear on this issue", reply_prompt)
         self.assertNotIn("speaking from this person's own work, place, and household", post_prompt)
@@ -856,13 +852,12 @@ class DiscussionPromptTests(unittest.TestCase):
 
     def test_stance_prompt_uses_full_persona_without_defaulting_to_center(self):
         self.agent.profile["background"] = "A locally grounded background from JSON."
-        self.agent.profile["personality"] = "blunt; very sure"
         self.agent.profile["political_outlook"] = "very liberal"
 
         prompt = build_stance_prompt(self.agent, self.topic)
 
         self.assertIn("Background: A locally grounded background from JSON.", prompt)
-        self.assertIn("Voice: blunt; very sure", prompt)
+        self.assertNotIn("Voice:", prompt)
         self.assertIn("Political outlook: very liberal", prompt)
         self.assertIn("Assigned stance calibration:", prompt)
         self.assertIn("Direction: liberal", prompt)

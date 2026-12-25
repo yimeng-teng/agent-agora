@@ -16,15 +16,6 @@ from .cces_sampling import (
 from .names import UniqueNameAssigner
 
 
-AGREEABLENESS = ("warm and conciliatory", "polite but firm", "blunt")
-EXPRESSIVENESS = (
-    "short assertions",
-    "gives a brief explanation",
-    "talks around the point before landing",
-)
-CERTAINTY = ("often hedges", "states a view then allows doubt", "very sure")
-
-
 @dataclass(frozen=True, slots=True)
 class ProfileConstraints:
     """Experiment-controlled facts that an LLM is not allowed to alter."""
@@ -39,9 +30,6 @@ class ProfileConstraints:
     urbanicity: str
     occupation: str
     household: str
-    agreeableness: str
-    expressiveness: str
-    certainty: str
     political_group: str
     ideology: str
     caseid: str
@@ -91,10 +79,6 @@ class TemplateProfileGenerator:
                     f"{constraints.region}; {constraints.household}, with "
                     f"{constraints.education} and household income of {constraints.income}."
                 ),
-                "personality": (
-                    f"{constraints.agreeableness}; prefers {constraints.expressiveness}; "
-                    f"{constraints.certainty}."
-                ),
                 "political_outlook": (
                     "In general, describes own political viewpoint as "
                     f"{constraints.ideology}."
@@ -129,9 +113,6 @@ def _constraints_from_respondent(
         urbanicity=respondent.urbanicity,
         occupation=respondent.occupation,
         household=respondent.household,
-        agreeableness=rng.choice(AGREEABLENESS),
-        expressiveness=rng.choice(EXPRESSIVENESS),
-        certainty=rng.choice(CERTAINTY),
         political_group=group.value,
         ideology=respondent.ideo5_label,
         caseid=respondent.caseid,

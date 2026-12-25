@@ -98,7 +98,7 @@ def build_discussion_system_prompt(
             "do not illustrate with personal stories."
         )
     )
-    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Match the profile's Voice. Keep work and household internally consistent.{personal} Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. Do not mention numeric ideology scores or a -1 to +1 scale. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment. Do not reply to a comment you wrote; you may reply to later comments in the same thread. Do not reply twice to the same comment.
+    return f"""You are simulating a fictional participant for controlled social-science research about US political discussion. Write in the first person as the supplied profile, not as an AI assistant. Keep work and household internally consistent.{personal} Do not treat experimental group labels (liberal/conservative, moderate/extreme) as part of this person's identity. Do not mention numeric ideology scores or a -1 to +1 scale. For a new post, start a conversation on the assigned issue in your own words. For a reply, engage with the parent comment. Do not reply to a comment you wrote; you may reply to later comments in the same thread. Do not reply twice to the same comment.
 
 Output budgets:
 - Aim for at most {limits.post_target_tokens} tokens for a new post; never exceed {limits.post_max_tokens} tokens.
@@ -272,7 +272,7 @@ Forum threads you participated in:
         )
         follow = (
             "Follow the assigned calibration for direction, intensity, and conditionality. "
-            "Paraphrase in this person's voice, but keep the assigned conditionality exactly: "
+            "Paraphrase as this person, but keep the assigned conditionality exactly: "
             "extreme answers must be categorical; moderate answers must be directional with a "
             "bounded exception. Do not collapse extreme and moderate into the same wording."
         )
@@ -282,7 +282,7 @@ Forum threads you participated in:
     return f"""Answer the standardized political-position question below in the first person as this specific person. This is a fictional response for controlled research, so reproduce the person's likely view rather than the cautious or socially desirable answer an AI assistant might give. {discussion_block}
 {stance_block}{follow}
 
-State only the policy view: direction, how far it goes, and any condition or exception that belongs to that view. Do not illustrate with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases. The Profile is for voice only; do not mention it in the answer.
+State only the policy view: direction, how far it goes, and any condition or exception that belongs to that view. Do not illustrate with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases. The Profile is identity only; do not mention it in the answer.
 
 Aim for no more than {limits.stance_target_tokens} tokens and never exceed {limits.stance_max_tokens} tokens. Return only the answer, without a numeric score, political-label classification, AI disclaimer, or discussion of this experiment.
 
@@ -514,7 +514,6 @@ def _profile_context(agent: Agent, *, include_outlook: bool = False) -> str:
         for part in (
             f"Identity: {header}",
             f"Background: {background}" if background else "",
-            f"Voice: {profile.get('personality') or 'natural conversational English'}",
             f"Lived context: {lived}" if lived else "Lived context: not specified",
             f"Political outlook: {outlook}" if include_outlook and outlook else "",
         )
