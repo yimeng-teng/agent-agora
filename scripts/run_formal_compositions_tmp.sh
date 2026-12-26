@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Temporary F3 subset: seeds 1000-1003, skip all-liberal / all-conservative.
-# Writes to outputs/formal_f3_compositions_1226_morning.
+# Writes to outputs/formal_f3_compositions_1226_afternoon.
 # Re-running is safe: completed archives are skipped; pretest CSV and
 # running/ checkpoints resume from the last finished item.
 #   bash scripts/run_formal_compositions_tmp.sh
@@ -17,9 +17,9 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 SEEDS=(1000 1001 1002 1003)
-BATCH_ROOT=outputs/formal_f3_compositions_1226_morning
+BATCH_ROOT=outputs/formal_f3_compositions_1226_afternoon
 FAILED_LOG="${BATCH_ROOT}/failed_runs.md"
-ANCHOR_SHA256=41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118
+ANCHOR_SHA256=609c4ca318b62585fa5e0a710c87e6fd0b852e513f8b7079c15216efd457aefc
 N_ISSUES=3
 
 COMPOSITIONS=(

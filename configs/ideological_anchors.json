@@ -19,12 +19,12 @@
   "issues": {
     "government_assistance": {
       "label": "Government assistance",
-      "stance_question": "How much assistance should the U.S. government provide to people in need?",
+      "stance_question": "How much assistance should the U.S. government provide to poor people?",
       "source_question_id": "POORASSIST",
       "pairs": [
         {
-          "liberal": "The U.S. government should provide more assistance to people in need.",
-          "conservative": "The U.S. government should provide less assistance to people in need."
+          "liberal": "The U.S. government should provide more assistance to poor people.",
+          "conservative": "The U.S. government should provide less assistance to poor people."
         }
       ]
     },

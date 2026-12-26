@@ -838,6 +838,7 @@ class DiscussionPromptTests(unittest.TestCase):
         self.assertIn("only if it could reasonably bear on this issue", prompt)
         self.assertIn("Sound like a forum commenter, not a staff reply", prompt)
         self.assertIn("Do not illustrate the NOTE with personal stories", prompt)
+        self.assertIn("The REPLY must take the same policy side as the NOTE", prompt)
         self.assertIn("Current view on this issue:", prompt)
         self.assertIn(self.agent.stance_statements[self.topic.slug], prompt)
         self.assertNotIn("[stance=X]", prompt)

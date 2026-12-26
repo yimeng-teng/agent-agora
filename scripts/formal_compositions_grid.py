@@ -3,6 +3,7 @@
 
   cd agent-agora
   python scripts/formal_compositions_grid.py --port 8765
+  python scripts/formal_compositions_grid.py --root outputs/formal_f3_compositions_1226_morning --port 8765
   # http://127.0.0.1:8765
 """
 
@@ -473,9 +474,16 @@ def make_handler(sound_path: Path) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> int:
+    global BATCH_ROOT
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=BATCH_ROOT,
+        help="batch output directory (default: outputs/formal_f3_compositions)",
+    )
     parser.add_argument(
         "--sound",
         type=Path,
@@ -483,6 +491,7 @@ def main() -> int:
         help="MP3 played when a cell newly reaches completed",
     )
     args = parser.parse_args()
+    BATCH_ROOT = args.root.expanduser().resolve()
     if not BATCH_ROOT.is_dir():
         print(f"missing {BATCH_ROOT}", file=sys.stderr)
         return 1

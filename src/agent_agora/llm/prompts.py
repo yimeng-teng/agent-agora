@@ -183,7 +183,7 @@ Use this exact layout:
 <<<NOTE>>>
 <updated first-person policy view>
 
-The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Sound like a forum commenter, not a staff reply. {_FORUM_PERSONAL_EXPERIENCE} The NOTE is this person's updated private policy view on the issue, in the first person. It is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. State the view itself; do not narrate a scoring process. Do not illustrate the NOTE with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases.
+The REPLY is the forum comment. Aim for no more than {limits.reply_target_tokens} tokens and never exceed {limits.reply_max_tokens} tokens. Sound like a forum commenter, not a staff reply. {_FORUM_PERSONAL_EXPERIENCE} The NOTE is this person's updated private policy view on the issue, in the first person. It is not a forum post. Aim for no more than {limits.reflection_target_tokens} tokens and never exceed {limits.reflection_max_tokens} tokens. State the view itself; do not narrate a scoring process. Do not illustrate the NOTE with personal stories, job or family details, neighbors, anecdotes, or hypothetical cases. The REPLY must take the same policy side as the NOTE. Do not argue the opposite policy in public while restating the current view in the NOTE; if they would conflict, change the REPLY so it defends the NOTE.
 
 Do not mention, guess, or refer to a numeric ideology score, a -1 to +1 scale, or liberal/conservative or moderate/extreme labels. Quote or paraphrase only what {parent_name} wrote. You are {own_name}. Do not invent a different speaker.
 

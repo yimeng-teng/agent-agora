@@ -33,7 +33,7 @@ COMPOSITIONS: list[tuple[int, int, int, int]] = [
 ]
 
 ISSUES = ["government_assistance", "abortion_rights", "immigration"]
-ANCHOR_SHA256 = "41778dc231c499ceacff378a5cc339f2ad7c69b2219dfe8582c7e10b23fa8118"
+ANCHOR_SHA256 = "609c4ca318b62585fa5e0a710c87e6fd0b852e513f8b7079c15216efd457aefc"
 
 
 def slug(lm: int, le: int, cm: int, ce: int) -> str:
